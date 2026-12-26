@@ -87,6 +87,10 @@ MAX_SILENT_MOVES = int(os.getenv("MAX_SILENT_MOVES", "2"))     # after that the 
 RETRY_PAUSE = 0.4                                     # first pause between TMS retries, doubles each time
 USD_TO_INR = float(os.getenv("USD_TO_INR", "93"))
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")) as _f:
+    VERSION = _f.read().strip()                          # git writes the commit into this file when it packs the code
+VERSION = VERSION[:7] if re.fullmatch("[0-9a-f]{40}", VERSION) else "dev"
+
 IST = timezone(timedelta(hours=5, minutes=30))
 log = logging.getLogger("ndr")
 
@@ -3044,7 +3048,8 @@ def call_page(chat_id: str):
 
 @api.get("/api/health")
 def health():
-    return {"ok": True, "ai": bool(OPENROUTER_API_KEY)}
+    """deploy/server.sh asks this after every update: no answer = the old version comes back."""
+    return {"ok": True, "ai": bool(OPENROUTER_API_KEY), "version": VERSION}
 
 
 # ---------------------------------------------------------------------------
