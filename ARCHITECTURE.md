@@ -41,6 +41,7 @@ flowchart LR
 2. **Take the address out** with patterns on our own server. The text becomes `It is [ADDRESS], near [LANDMARK], pincode [PINCODE]`.
 3. **Rules** look for known phrases: days, slots, yes, no, cancel, UPI and so on. If no unknown word is left, the message is understood and no AI is called.
 4. **AI** reads the rest, through OpenRouter. It gets the masked text and must fill in a small form (language, wishes, day, slot, question). Its answer is checked field by field.
+   A **question** ("where is it from?", "what is today's date?") is answered from our data and changes nothing. What the TMS doesn't tell us, we say that we don't know. Then the open question comes again.
 5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back.
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.
@@ -84,6 +85,9 @@ sequenceDiagram
     A->>B: "Your parcel comes on Tuesday, morning. Will you be there?"
     B->>C: speaks
     C->>B: "Not today, Wednesday evening"
+    B->>A: the recording
+    Note over A: hear(): AI service writes it down
+    A->>B: the text
     B->>A: said + the text
     Note over A: call_turn() uses customer_says(),<br/>the same code as the chat
     A->>B: "Wednesday 30 Dec, evening. Is this correct?"
@@ -92,10 +96,13 @@ sequenceDiagram
     A->>B: "Thank you" and the call ends
 ```
 
-- **The browser is only ears and mouth.** It turns voice into text and text into voice (Web Speech API). What to say and what to book is decided by the same code as in the chat, with the same slot limit and the same "yes" before anything changes.
+- **Voice is only ears and mouth.** `hear()` turns the recording into text, `make_voice()` turns our sentence into sound, both through OpenRouter. What to say and what to book is decided by the same code as in the chat, with the same slot limit and the same "yes" before anything changes.
+- **Two ways for each.** The first version used only the browser's built-in speech. On a real laptop it could not reach its speech service and had no Hindi voice (FIX-05). Now our app does it, and the browser's own speech is the spare: no key, no credit or a failed request switches to it, and the page says why. Typing always works.
+- **It follows the customer** (FIX-08). `hear()` isn't told a language, so Hindi after an English start is understood. `language_of_call()` switches when a message is in another script, or has two or more words and one that belongs only to another language. "Yes", "ok" or "Monday evening" fit everywhere and don't switch.
+- **Nobody can make it say something else or use up the credit.** The voice address speaks only our own last sentence, listening works only while a call is on, and each chat has at most 60 voice requests.
 - **It cannot say more than our fixed sentences.** A voice bot where the AI speaks freely could promise a discount. This one can't.
-- **Private details stay out.** The browser maker hears the customer, so `aloud()` never lets a name or an address be spoken, and a new address goes through the chat.
-- **Speech is messy.** The browser writes "मंडे इवनिंग" for "Monday evening" and "5 p.m." with dots, so the word lists know these spellings (FIX-03).
+- **Private details stay out.** Another service hears the customer, and a voice can't be masked. So `aloud()` never lets a name, an address or the tracking number be spoken, the recording goes only to providers that don't collect it, we don't store it, and a new address goes through the chat.
+- **Speech is messy.** Speech services write "मंडे इवनिंग" for "Monday evening" and "5 p.m." with dots, so the word lists know these spellings (FIX-03).
 
 **Alternatives:** Bolna can ring a real Indian phone and call our own functions, but its trial rings only verified numbers, and customers' numbers would go to a third party. That is the next step when Dellivery wants real calls. Twilio's trial can only start calls with its own templates.
 
@@ -114,7 +121,7 @@ sequenceDiagram
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
 | `opt_outs` | one number that said STOP | stored as a hash, checked before every message |
 | `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
-| `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue |
+| `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue. Also each voice request of a call |
 
 ## How a double booking is prevented
 

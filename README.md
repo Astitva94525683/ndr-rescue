@@ -80,14 +80,23 @@ The second call answers only when the write to the TMS is finished.
 
 The console shows these parcels in their own tab. They are never counted in the pilot's numbers.
 
-**The call.** When both messages stay without an answer, the customer page shows **Answer the call**. A page opens that rings, speaks in Indian English, Hindi or Tamil, and listens. "Not today, Wednesday evening" is read back, and booked after a yes. If that slot is full, it offers the closest days with room. Use Chrome or Edge, on `localhost` or HTTPS, and allow the microphone. Without a microphone you can type.
+**The call.** When both messages stay without an answer, the customer page shows **Answer the call**. A page opens that rings, speaks English, Hindi or Tamil, and listens. "Not today, Wednesday evening" is read back, and booked after a yes. If that slot is full, it offers the closest days with room. Use it on `localhost` or HTTPS and allow the microphone. Typing always works.
 
-It uses the speech functions that are built into the browser, so it needs no key and costs nothing. A real phone call would need a phone provider and, in India, a registered number.
+- **It follows the customer's language.** Who starts in English and goes on in Hindi gets Hindi back, in words and voice. Short words that fit several languages ("ok", "Monday evening") don't switch it.
+- **It answers questions about the order** (brand, item, amount, delivery day, last attempt) from the TMS data, then asks its own question again. For what the TMS doesn't tell us, such as the order date or the website, it says so and names the brand. The chat does the same.
+
+| | With `OPENROUTER_API_KEY` | Without |
+|---|---|---|
+| Listens | our app records the answer, Gemini 3.5 Flash-Lite writes it down in any of the languages (spare: Whisper) | the browser's own speech recognition, only in the language of the button. It doesn't work in every browser |
+| Speaks | Gemini 3.8 Flash-Lite TTS | the browser's own voice, if it has one for the language |
+| Cost | about ₹0.70 per call, ₹1.30 from January 2027 (estimate from price lists: 35 seconds of speech, 3 answers) | free |
+
+If one way fails, the page says why and tries the other. A real phone call would need a phone provider and, in India, a registered number.
 
 ## Tests
 
 ```bash
-pytest -q                                                       # 99 tests, no internet needed
+pytest -q                                                       # 190 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 ```
@@ -107,10 +116,11 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 
 - The chat is a web page, not WhatsApp.
 - A booked re-attempt counts as "rescued". Whether the parcel was then delivered is not in the TMS docs, so it is not measured.
-- The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees.
+- The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees. For the voice OpenRouter reports no price with the answer, so the app estimates it from the length.
 - An address without commas or numbers can be split wrongly. That is why the agent reads it back before saving.
-- **The call sends the customer's voice to the browser maker** (Chrome to Google, Edge to Microsoft), because they turn it into text. So the call never says a name or an address, and an address change goes to the chat. We can't stop a customer from saying one aloud.
-- The call page was tested with a pretend microphone and voice, not yet with real speech. Which voices exist depends on the browser: Tamil may only have one in Edge.
+- **The customer's voice leaves our server**, because a service has to turn it into text: with a key it goes through OpenRouter to a provider that doesn't collect it (`data_collection: deny`), without a key to the browser maker (Chrome to Google, Edge to Microsoft). A text can be masked, a voice can't. So the call never says a name or an address, asks people not to say theirs, and an address change goes to the chat. We can't stop a customer from saying one aloud.
+- Listening and speaking through OpenRouter were tested with a stand-in service and a pretend microphone, not yet with a real key and a real voice.
+- Without a key the call hears only the language of the button.
 - One password for the whole desk.
 - The limit of 20 deliveries per city, day and slot (`SLOT_LIMIT`) is our own guess. Dellivery has to give the real number.
 - We assume that the driver leaves at 10 AM, 2 PM and 6 PM.
@@ -123,7 +133,9 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 | Code, tests, documents | Claude (Claude Code) | wrote the first version of `app.py`, the tests, the fake TMS and the documents, from the brief and the pilot pack |
 | The "before the delivery" part | idea and rules by Astitva, code by Claude | Astitva worked out the plan: ask the day before, remind on the day, call an hour before, then move to the weekend with a limit per slot. Claude checked it against the client brief (no Sundays, 3 days ahead) and wrote it |
 | The call in the browser | idea by Astitva, research and code by Claude | Astitva wanted a call that can also change the slot. Claude compared phone services and proposed the browser, Astitva chose it |
+| Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |
-| Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read. It never writes to a customer or to the TMS |
+| Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read, and writes down what a caller says. It never writes to a customer or to the TMS |
+| Inside the product | Gemini 3.8 Flash-Lite TTS through OpenRouter | reads our fixed sentences aloud in the call |
 
 **What AI was not trusted with:** deciding, dates, addresses, writing to the TMS, and the words that customers read.

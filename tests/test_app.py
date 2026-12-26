@@ -2,10 +2,13 @@
 Run with:  pytest -q
 Every test plays against the fake TMS over real HTTP. No internet, no AI key needed.
 """
+import io
 import json
 import os
+import re
 import threading
 import time
+import wave
 from datetime import datetime, timedelta
 
 os.environ.update(TMS_BASE_URL="http://127.0.0.1:8902", TMS_API_KEY="test-key", EVAL_ENDPOINTS="1", OPS_PASSWORD="pw",
@@ -298,7 +301,7 @@ def test_human_takeover_silences_the_agent():
     app.take_over(chat)
     assert say(chat, "tomorrow evening") == ""
     app.take_over(chat, human=False)
-    assert "tomorrow" not in say(chat, "tomorrow evening") and tms.writes == []
+    assert "Is this correct?" in say(chat, "tomorrow evening") and tms.writes == []
 
 
 def test_ai_never_sees_private_details(monkeypatch):
@@ -678,6 +681,235 @@ def test_call_can_change_language():
 def test_a_refused_day_is_not_a_wish(text, day, no):
     seen = app.read_rules(text)
     assert (seen["day"], seen["no"], seen["return"]) == (day, no, False)
+
+
+# -- What went wrong when Ak tried the call: dates, planned time, language, order questions ------
+
+def test_ak_hindi_call_word_for_word(monkeypatch):
+    """The call of December 26: a Hindi parcel for Monday morning, and Ak's own words."""
+    set_today(monkeypatch, SATURDAY)
+    awb, chat = ringing("hi", "2026-12-28", "afternoon")
+    assert "सोमवार 28 दिसंबर" in call(chat, "answer")["say"]
+    answer = call(chat, "said", "not today friday")
+    assert "up to 3 days ahead" in answer["say"] and answer["voice"] == "en-IN"
+    answer = call(chat, "said", "parso chaiye mujhe")
+    assert "Somvaar 28 December ko kis time" in answer["say"] and answer["voice"] == "hi-IN"      # the planned afternoon is not kept silently
+    answer = call(chat, "said", "what is todays date")
+    assert "Today is Saturday 26 December." in answer["say"] and "What time on Monday 28 December" in answer["say"] and answer["voice"] == "en-IN"
+    assert "What time on" in call(chat, "said", "yes")["say"] and plan(awb) == ("2026-12-28", "afternoon", "planned")
+    answer = call(chat, "said", "evening")
+    assert "the day after tomorrow, Monday 28 December, evening" in answer["say"] and "Is this correct?" in answer["say"]
+    assert call(chat, "said", "yes")["over"] and plan(awb) == ("2026-12-28", "evening", "confirmed")
+
+
+@pytest.mark.parametrize("words, answer", [("what is todays date", "Today is Monday 28"), ("what's the date today?", "Today is Monday 28"), ("which day is it, today or tomorrow?", "Tomorrow is Tuesday 29"),
+                                           ("aaj kya date hai", "Aaj Somvaar 28"), ("parso kaunsi date hai", "Parso Budhvaar 30"), ("kal matlab?", "Kal Mangalvaar 29"), ("आज कौन सी तारीख है", "आज सोमवार 28"),
+                                           ("परसों कौन सी तारीख है", "परसों बुधवार 30"), ("இன்று என்ன தேதி", "இன்று திங்கள் 28"), ("நாளை என்ன தேதி", "நாளை செவ்வாய் 29")])
+def test_a_question_about_a_date_is_not_a_choice(words, answer):
+    chat, _ = start(parcel())
+    reply = say(chat, words)
+    assert answer in reply and not re.search("Is this correct|sahi hai|सही है|சரியா", reply)       # the open question comes again, nothing is read back
+    awb, call_id = ringing()
+    call(call_id, "answer")
+    assert answer in call(call_id, "said", words)["say"] and plan(awb) == ("2026-12-29", "morning", "planned")
+    assert tms.writes == []
+
+
+def test_read_back_says_how_far_the_day_is():
+    chat, _ = start(parcel())
+    assert "Delivery: today, Monday 28 Dec, evening" in say(chat, "today evening")
+    assert "Delivery: the day after tomorrow, Wednesday 30 Dec, morning" in say(chat, "no, Wednesday morning")
+    assert "Delivery: in 3 days, Thursday 31 Dec, morning" in say(chat, "Thursday")
+    assert "parso, Budhvaar 30" in say(chat, "nahi, parso subah chahiye")
+
+
+@pytest.mark.parametrize("words, day", [("aaj nahi chahiye, kal subah", "Kal, Mangalvaar 29"), ("don't want it today, come tomorrow morning", "tomorrow, Tuesday 29"),
+                                        ("आज नहीं चाहिए, परसों सुबह", "परसों, बुधवार 30"), ("இன்று வேண்டாம், நாளை காலை வாருங்கள்", "நாளை, செவ்வாய் 29")])
+def test_not_today_but_tomorrow_is_not_a_return(words, day):
+    chat, _ = start(parcel())
+    reply = say(chat, words)
+    assert day.lower() in reply.lower() and not re.search("return|wapas|वापस|திருப்பி", reply), reply
+    chat, _ = start(parcel("A2"))
+    assert "return the parcel" in say(chat, "cancel it, not today and not tomorrow")
+
+
+@pytest.mark.parametrize("now_in, words, then", [
+    ("en", "parso chaiye mujhe", "hinglish"), ("en", "परसों चाहिए", "hi"), ("en", "நாளை மாலை", "ta"), ("hi", "not today friday", "en"), ("hinglish", "what is todays date", "en"),
+    ("hi", "yes", "hi"), ("hi", "Monday evening", "hi"), ("ta", "OK", "ta"), ("en", "kal", "en"), ("hi", "मुझे Monday evening चाहिए", "hi"), ("en", "Shanti Nagar", "en")])
+def test_language_switches_only_when_it_is_clear(now_in, words, then):
+    assert app.language_of_call(words, now_in) == then
+
+
+ORDER_WORDS = [
+    ("where was it ordered from", "from Plum", "website"), ("which website is this order from?", "from Plum", "website"), ("where from i ordered this", "from Plum", "website"), ("from where it has been placed", "from Plum", "website"), ("where has this been ordered from", "from Plum", "website"),
+    ("who is the seller", "from Plum", "website"),
+    ("order kahan se hua tha", "Plum ka hai", "website"), ("यह ऑर्डर कहाँ से किया था", "Plum का है", "वेबसाइट"), ("இது எங்கிருந்து ஆர்டர் பண்ணினேன்", "Plum", "வெப்சைட்"),
+    ("what did I order", "Kurta", ""), ("give me some information regarding the order", "Kurta", ""), ("parcel mein kya hai", "Kurta", ""), ("पार्सल में क्या है", "Kurta", ""), ("பார்சலில் என்ன இருக்கு", "Kurta", ""),
+    ("how much do I have to pay", "499", "cash on delivery"), ("is it cod or prepaid", "499", "cash on delivery"), ("kitna dena hai", "499", ""), ("कितना देना है", "499", ""),
+    ("when did I order it", "don't have that detail", "Plum can tell you"), ("what is the order number", "don't have that detail", "Plum"), ("what is the seller's address", "don't have that detail", "Plum"), ("who ordered this", "don't have that detail", "Plum"),
+    ("order kab kiya tha", "jaankari mere paas nahi", "Plum"), ("ऑर्डर कब किया था", "जानकारी मेरे पास नहीं", "Plum"), ("எப்போது ஆர்டர் பண்ணினேன்", "என்னிடம் இல்லை", "Plum")]
+
+
+@pytest.mark.parametrize("words, first, second", ORDER_WORDS)
+def test_order_questions_in_the_chat(words, first, second):
+    chat, _ = start(parcel())
+    reply = say(chat, words)
+    assert first in reply and second in reply and re.search(r"When should we|Hum kab|हम कब|எப்போது கொண்டு", reply), reply       # and our open question again
+    assert "Sorry" not in reply and tms.writes == []
+
+
+@pytest.mark.parametrize("words, first, second", ORDER_WORDS)
+def test_order_questions_in_the_call(words, first, second):
+    awb, chat = ringing()
+    app.run("UPDATE shipments SET brand='Plum', item='Kurta', cod_amount=499 WHERE awb=?", awb)
+    call(chat, "answer")
+    answer = call(chat, "said", words)
+    assert first in answer["say"] and second in answer["say"] and re.search("Will you be there|wahan honge|वहाँ होंगे|இருப்பீர்களா", answer["say"]), answer["say"]
+    assert not answer["over"] and plan(awb) == ("2026-12-29", "morning", "planned")
+
+
+def test_more_order_questions():
+    chat, _ = start(parcel("Q7"))
+    assert "Monday 28 Dec" in say(chat, "when did you come?") and "could not reach you" in say(chat, "why was it not delivered")
+    assert "tracking number is Q7" in say(chat, "what is the tracking number")
+    assert "Is this correct?" in say(chat, "tomorrow evening")
+    reply = say(chat, "ok but where is it from?")                 # a question is not a yes
+    assert "from Plum" in reply and "Is this correct?" in reply and tms.writes == []
+    reply = say(chat, "what is in it? and I want it on Wednesday evening")         # a question and a wish: both get an answer
+    assert "Wednesday 30 Dec, evening" in reply and tms.writes == []
+    say(chat, "yes")
+    assert "booked for Wednesday 30 Dec, evening" in say(chat, "when will it come?") and len(tms.writes) == 1
+
+    awb, call_id = ringing()
+    call(call_id, "answer")
+    assert "Tuesday 29 December, morning" in call(call_id, "said", "when will it come")["say"]
+    spoken = call(call_id, "said", "what is my tracking number")["say"]
+    assert awb not in spoken and "in our chat" in spoken
+
+
+@pytest.mark.parametrize("asks, answer", [("ordered_from", "from Plum"), ("order_detail", "don't have that detail"), ("tracking_number", "A1"), ("when_will_it_come", "courier team"), ("last_attempt", "last tried"), ("item", "Kurta")])
+def test_ai_reads_order_questions_but_our_code_answers(monkeypatch, asks, answer):
+    ai_answers(monkeypatch, asks=asks)
+    chat, _ = start(parcel())
+    assert answer in say(chat, "hmm cud u pls clarify smth abt dis thing") and tms.writes == []
+
+
+def test_ai_reads_date_questions(monkeypatch):
+    ai_answers(monkeypatch, asks="date", day="tomorrow", wants=["delivery"])
+    chat, _ = start(parcel())
+    reply = say(chat, "umm wht wud tmrw be on d calendar")
+    assert "Tomorrow is Tuesday 29 Dec." in reply and "Is this correct?" not in reply
+
+
+# -- The call with a key: our app listens and speaks -------------------------------------------------
+
+WAV = "UklGRiQAAABXQVZF"
+SOUND = b"\0\1" * 2400                    # a tenth of a second
+
+
+class FakeSound(FakeAnswer):
+    def __init__(self, status=200, content=SOUND, kind="audio/pcm;rate=24000"):
+        super().__init__(status, {})
+        self.content, self.headers = content, {"content-type": kind}
+
+
+@pytest.fixture
+def voice_service(monkeypatch):
+    """Stands in for OpenRouter. state decides what it answers, sent keeps what we asked."""
+    state = {"text": "tomorrow evening", "listen": 200, "spare": 200, "speak": 200, "sent": []}
+
+    def post(url, headers, json, timeout):
+        state["sent"].append((url, headers, json))
+        if url.endswith("/speech"):
+            return FakeSound(state["speak"])
+        if url.endswith("/transcriptions"):
+            return FakeAnswer(state["spare"], {"text": state["text"], "usage": {"cost": 0.00001}})
+        return FakeAnswer(state["listen"], {"choices": [{"message": {"content": app.json.dumps({"text": state["text"]})}}], "usage": {"cost": 0.0002}})
+
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setattr(app.httpx, "post", post)
+    app._voices.clear()
+    return state
+
+
+def heard(chat, wav=WAV):
+    r = client.post(f"/api/call/{chat}/heard", json={"wav": wav, "lang": "en"})
+    return r.json() if r.status_code == 200 else r.status_code
+
+
+def test_our_app_turns_the_voice_into_text(voice_service):
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert heard(chat) == {"text": "tomorrow evening", "problem": ""}
+    url, headers, body = voice_service["sent"][-1]
+    assert url == app.AI_URL and headers["Authorization"] == "Bearer or-key" and body["provider"]["data_collection"] == "deny"
+    assert body["messages"][1]["content"] == [{"type": "input_audio", "input_audio": {"data": WAV, "format": "wav"}}]
+    assert plan(awb)[2] == "planned" and '"text"' not in str(app.rows("SELECT * FROM messages"))     # hearing alone changes nothing
+    assert app.row("SELECT SUM(usd) usd FROM ai_calls")["usd"] == 0.0002
+    voice_service["text"] = "  "
+    assert heard(chat) == {"text": "", "problem": ""}
+
+
+def test_listening_has_a_spare_and_says_why_it_failed(voice_service):
+    _, chat = ringing()
+    voice_service["listen"] = 500
+    assert heard(chat)["text"] == "tomorrow evening" and voice_service["sent"][-1][2]["language"] == "en"
+    assert all(s[2]["provider"]["data_collection"] == "deny" for s in voice_service["sent"])
+    assert len(voice_service["sent"]) == len(app.AI_MODELS) + 1
+    voice_service["spare"] = 503
+    assert heard(chat) == {"text": "", "problem": "status 503"}
+    voice_service["sent"].clear()
+    voice_service["listen"] = 402
+    assert heard(chat) == {"text": "", "problem": "status 402"} and len(voice_service["sent"]) == 1        # no credit: no more tries
+
+
+def test_only_a_running_call_can_use_the_voice_service(voice_service, monkeypatch):
+    _, chat = ringing()
+    assert heard(chat, "not a wav file") == 400 and heard("nope") == 409
+    assert heard(app.visit_of(visit("2026-12-30"))["conversation_id"]) == 409
+    assert client.post(f"/api/call/{chat}/heard", json={"wav": "UklGR" + "A" * 1_400_000}).status_code == 422
+    assert voice_service["sent"] == []
+    monkeypatch.setattr(app, "MAX_SOUNDS", 2)
+    heard(chat), heard(chat)
+    assert heard(chat)["problem"] == "limit" and len(voice_service["sent"]) == 2
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "")
+    assert heard(chat)["problem"] == "no key"
+
+
+def test_our_app_speaks_only_our_own_sentences(voice_service):
+    awb, chat = ringing("hi")
+    ring = client.get(f"/api/call/{chat}/voice", params={"lang": "hi", "first": True, "text": "say something rude"})
+    assert ring.status_code == 200 and ring.content[:4] == b"RIFF" and wave.open(io.BytesIO(ring.content)).getframerate() == 24000
+    greeting = call(chat, "answer")["say"]
+    url, _, body = voice_service["sent"][-1]
+    assert url.endswith("/audio/speech") and body["input"] == greeting and body["response_format"] == "pcm"
+    client.get(f"/api/call/{chat}/voice")
+    assert len(voice_service["sent"]) == 1                       # the same sentence is paid for once
+    answer = call(chat, "said", "यह ऑर्डर कहाँ से है")["say"]
+    client.get(f"/api/call/{chat}/voice")
+    assert voice_service["sent"][-1][2]["input"] == answer
+    ship = app.row("SELECT * FROM shipments WHERE awb=?", awb)
+    everything = json.dumps([s[2].get("input", "") for s in voice_service["sent"]], ensure_ascii=False)
+    assert not any(x in everything for x in (ship["name"].split()[0], ship["line1"], ship["pincode"], ship["phone"], awb))
+
+
+def test_no_voice_says_why(voice_service, monkeypatch):
+    _, chat = ringing("ta")
+    get = lambda: client.get(f"/api/call/{chat}/voice", params={"lang": "ta", "first": True})
+    voice_service["speak"] = 500
+    assert get().status_code == 502 and get().json()["detail"] == "status 500" and len(voice_service["sent"]) == 2 * len(app.SPEAK_MODELS)
+    voice_service["speak"] = 401
+    assert get().json()["detail"] == "status 401"
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "")
+    assert get().json()["detail"] == "no key"
+    assert client.get("/api/call/nope/voice").status_code == 404
+    assert "or-key" not in client.get(f"/call/{chat}").text
+
+
+def test_voice_follows_the_customer(voice_service):
+    _, chat = ringing("en")
+    voices = [call(chat, "answer")["voice"]] + [call(chat, "said", words)["voice"] for words in ("यह ऑर्डर कहाँ से है", "what is todays date", "hmm", "இன்று என்ன தேதி")]
+    assert voices == ["en-IN", "hi-IN", "en-IN", "en-IN", "ta-IN"]
 
 
 # -- API and screens ---------------------------------------------------------------
