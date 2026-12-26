@@ -37,7 +37,7 @@ Open http://localhost:8000. For the TMS key:
 curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H "Content-Type: application/json" -d '{"name":"your-name"}'
 ```
 
-Every setting is explained in [.env.example](.env.example). Without `GEMINI_API_KEY` the app still works, on its rules alone.
+Every setting is explained in [.env.example](.env.example). Without `OPENROUTER_API_KEY` the app still works, on its rules alone.
 
 ## Test endpoints
 
@@ -68,9 +68,9 @@ The second call answers only when the write to the TMS is finished.
 ## Tests
 
 ```bash
-pytest -q                                                       # 54 tests, no internet needed
+pytest -q                                                       # 57 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
-python eval_harness.py data/sample_conversations.jsonl --ai     # the same with Gemini
+python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 ```
 
 The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail and lose replies on purpose. The sample chats belong to the pilot pack and are not in this repo: put the file in `data/`.
@@ -80,13 +80,15 @@ The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail
 | 300 sample chats: right action, day, slot and address in the TMS | 300 of 300 |
 | 44 harder messages written during the build (`data/hard_messages.jsonl`) | 28 of 44 |
 
+The second row can be repeated in the ops console, tab "AI check", with the AI switched on.
+
 The sample chats repeat the same phrases, so rules are enough for them. The harder messages show where the AI is needed.
 
 ## Known limits
 
 - The chat is a web page, not WhatsApp.
 - A booked re-attempt counts as "rescued". Whether the parcel was then delivered is not in the TMS docs, so it is not measured.
-- The cost per rescue counts AI calls only, no message fees.
+- The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees.
 - An address without commas or numbers can be split wrongly. That is why the agent reads it back before saving.
 - One password for the whole desk.
 
@@ -96,6 +98,6 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 |---|---|---|
 | Code, tests, documents | Claude (Claude Code) | wrote the first version of `app.py`, the tests, the fake TMS and the documents, from the brief and the pilot pack |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |
-| Inside the product | Gemini Flash-Lite | reads customer messages that the rules can't read. It never writes to a customer or to the TMS |
+| Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read. It never writes to a customer or to the TMS |
 
 **What AI was not trusted with:** deciding, dates, addresses, writing to the TMS, and the words that customers read.

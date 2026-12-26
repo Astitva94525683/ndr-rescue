@@ -18,7 +18,7 @@ flowchart LR
         O[Writes table and TMS client]
         DB[(SQLite)]
     end
-    AI[Gemini Flash-Lite]
+    AI[Gemini Flash-Lite via OpenRouter]
     Cust[Customer web chat] -->|message| C
     Tests[Test endpoints] --> C
     C --> P --> R
@@ -40,7 +40,7 @@ flowchart LR
 1. **Save** the message. If the number said STOP before, the turn ends here with no answer.
 2. **Take the address out** with patterns on our own server. The text becomes `It is [ADDRESS], near [LANDMARK], pincode [PINCODE]`.
 3. **Rules** look for known phrases: days, slots, yes, no, cancel, UPI and so on. If no unknown word is left, the message is understood and no AI is called.
-4. **AI** reads the rest. It gets the masked text and must fill in a small form (language, wishes, day, slot, question). Its answer is checked field by field.
+4. **AI** reads the rest, through OpenRouter. It gets the masked text and must fill in a small form (language, wishes, day, slot, question). Its answer is checked field by field.
 5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back.
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.
@@ -57,7 +57,7 @@ flowchart LR
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
 | `opt_outs` | one number that said STOP | stored as a hash, checked before every message |
 | `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
-| `ai_calls` | one AI call | tokens and price, for the cost per rescue |
+| `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue |
 
 ## How a double booking is prevented
 
@@ -75,7 +75,7 @@ flowchart LR
 | TMS answers 500, or not at all | retry after 0.4, 0.8, 1.6 seconds and so on, up to 40 seconds |
 | TMS still down | the change stays in `writes`, the customer is told that it is not saved yet, the worker tries again every 10 seconds |
 | TMS says "too many requests" | wait as long as its Retry-After header says. We also stay below the limit ourselves (28 a minute) |
-| AI is down or over its limit | next model, then the rules alone. The chat goes on |
+| AI is down, over its limit or out of credit | the spare model, then the rules alone. The chat goes on |
 | Webhook event lost | the poll brings it, every 5 minutes |
 | Server restarts | chats, drafts and waiting writes are in SQLite, nothing lives only in memory |
 
@@ -86,6 +86,7 @@ flowchart LR
 | Fixed sentences, not AI-written replies | can't promise a refund, can't leak, can be reviewed by legal | sounds less natural |
 | Rules first, AI second | common messages are free and instant, and the app works without AI | long phrase lists to look after |
 | Address read by patterns, not AI | no address in an AI log, as legal asked | odd addresses are split less well, so we read them back |
+| OpenRouter between us and the model | one key for many models, a spare model is one word in the settings, each answer reports its price | one more company sees the masked text. We ask for providers that don't keep it (`data_collection: deny`) |
 | SQLite in one process | no database server, easy to run and to explain | one server only. For a full rollout, move to Postgres |
 | Polling and webhook together | no NDR is missed | 40 calls per full poll, spread over two minutes so that chats have room |
 | Streamlit for the screens | one language in the whole project | less control over the look than a JavaScript front end |

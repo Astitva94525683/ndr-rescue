@@ -2,7 +2,7 @@
 Plays the 300 sample chats against the agent and compares the TMS with the gold outcome.
 
     python eval_harness.py data/sample_conversations.jsonl          rules only
-    python eval_harness.py data/sample_conversations.jsonl --ai     with Gemini (needs GEMINI_API_KEY)
+    python eval_harness.py data/sample_conversations.jsonl --ai     with the AI (needs OPENROUTER_API_KEY)
 
 It uses the fake TMS from tests/, so no real shipment is touched.
 """
@@ -73,7 +73,7 @@ def judge(gold, writes, conv, ship, talk, today):
 
 def main(path, use_ai=False, limit=None):
     if not use_ai:
-        app.GEMINI_API_KEY = ""
+        app.OPENROUTER_API_KEY = ""
     app.now = lambda: MONDAY
     fake_tms.state.reset()
     fake_tms.state.today = MONDAY.date()

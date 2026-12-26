@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta
 
 os.environ.update(TMS_BASE_URL="http://127.0.0.1:8902", TMS_API_KEY="test-key", EVAL_ENDPOINTS="1", OPS_PASSWORD="pw",
-                  WEBHOOK_TOKEN="hook", GEMINI_API_KEY="", DB_PATH="unset", PUBLIC_URL="")
+                  WEBHOOK_TOKEN="hook", OPENROUTER_API_KEY="", DB_PATH="unset", PUBLIC_URL="")
 
 import httpx
 import pytest
@@ -33,7 +33,7 @@ def tms_server():
 @pytest.fixture(autouse=True)
 def fresh(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "DB_PATH", str(tmp_path / "test.db"))
-    monkeypatch.setattr(app, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "")
     monkeypatch.setattr(app.RateLimiter, "wait", lambda self: None)
     monkeypatch.setattr(app, "RETRY_PAUSE", 0.005)
     app._clients.clear()
@@ -303,7 +303,7 @@ def test_human_takeover_silences_the_agent():
 
 def test_ai_never_sees_private_details(monkeypatch):
     sent = []
-    monkeypatch.setattr(app, "GEMINI_API_KEY", "ai-key")
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "ai-key")
     monkeypatch.setattr(app, "ask_ai", lambda text, *a: sent.append(text))
     chat, _ = start(parcel(reason="ADDRESS_ISSUE", remark="Pincode mismatch"))
     say(chat, "Kavya here, my number changed to +91 98765 43210 and mail kavya@example.com btw",
@@ -339,7 +339,7 @@ def test_brand_settings():
 
 def ai_answers(monkeypatch, **form):
     base = {"language": "en", "answer": "none", "wants": [], "not_ordered": False, "day": "none", "slot": "none", "asks": "none", "call_first": False, "abusive": False}
-    monkeypatch.setattr(app, "GEMINI_API_KEY", "ai-key")
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "ai-key")
     monkeypatch.setattr(app, "ask_ai", lambda *a: {**base, **form})
 
 
@@ -356,8 +356,50 @@ def test_ai_cannot_write_to_the_tms(monkeypatch):
     assert tms.writes == []
 
 
+class FakeAnswer:
+    def __init__(self, status, body):
+        self.status_code, self.body = status, body
+
+    def json(self):
+        return self.body
+
+
+def test_openrouter_call_spare_model_and_cost(monkeypatch):
+    """The first model is over its limit, the second answers. We check what is sent and what is kept."""
+    sent = []
+    form = {"language": "en", "answer": "none", "wants": ["delivery"], "not_ordered": False, "day": "tomorrow", "slot": "evening",
+            "asks": "none", "call_first": False, "abusive": False}
+
+    def post(url, headers, json, timeout):
+        sent.append((url, headers, json))
+        if len(sent) == 1:
+            return FakeAnswer(429, {"error": {"code": 429, "message": "Rate limit"}})
+        return FakeAnswer(200, {"choices": [{"message": {"content": app.json.dumps(form)}}],
+                                "usage": {"prompt_tokens": 900, "completion_tokens": 100, "cost": 0.0005}})
+
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setattr(app.httpx, "post", post)
+    chat, _ = start(parcel())
+    assert "Tuesday 29 Dec, evening" in say(chat, "this is Kavya, call 9812345678, can u send it 2mrw after 5?")
+    url, headers, body = sent[1]
+    assert url.startswith("https://openrouter.ai/") and headers["Authorization"] == "Bearer or-key"
+    assert [s[2]["model"] for s in sent] == app.AI_MODELS
+    assert body["provider"]["data_collection"] == "deny"
+    assert "Kavya" not in json.dumps(body) and "9812345678" not in json.dumps(body)
+    say(chat, "yes")
+    ship = [s for s in app.rows(app.LIST_SQL) if s["awb"] == "A1"]
+    assert round(app.numbers(ship)["inr_per_rescue"], 3) == round(0.0005 * app.USD_TO_INR, 3)
+
+
+def test_no_credit_left_means_rules_decide(monkeypatch):
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setattr(app.httpx, "post", lambda *a, **k: FakeAnswer(402, {"error": {"code": 402, "message": "Insufficient credits"}}))
+    chat, _ = start(parcel())
+    assert "evening" in say(chat, "my cousin says tomorrow evening would be nice")
+
+
 def test_ai_down_means_rules_decide(monkeypatch):
-    monkeypatch.setattr(app, "GEMINI_API_KEY", "ai-key")
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "ai-key")
     monkeypatch.setattr(app.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("down")))
     chat, _ = start(parcel())
     assert "evening" in say(chat, "my cousin says tomorrow evening would be nice")
@@ -365,6 +407,11 @@ def test_ai_down_means_rules_decide(monkeypatch):
 
 
 # -- API and screens ---------------------------------------------------------------
+
+def test_reader_check_runs():
+    result = app.check_reader()
+    assert len(result) == 44 and sum(r["ok"] for r in result) >= 28       # the rules alone
+
 
 def test_endpoints_are_off_without_the_flag(monkeypatch):
     monkeypatch.setattr(app, "EVAL_ENDPOINTS", False)
