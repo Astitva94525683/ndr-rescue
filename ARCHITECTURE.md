@@ -51,7 +51,7 @@ The pilot part starts when a delivery has failed. This part tries to save that t
 
 ```mermaid
 flowchart TD
-    M1[Day before: message] --> M2[3 hours before: reminder] --> C[1 hour before: call, simulated] --> D{30 minutes before: decide}
+    M1[Day before: message] --> M2[3 hours before: reminder] --> C[1 hour before: call in the browser] --> D{30 minutes before: decide}
     M1 -->|yes| Go[Driver goes]
     M2 -->|yes| Go
     C -->|yes| Go
@@ -71,6 +71,34 @@ flowchart TD
 - **An answer is not silence.** Somebody who writes "who is this?" is reachable, so the driver goes.
 - **The driver's hours are an assumption:** 10 AM, 2 PM and 6 PM.
 
+### The call
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant B as Browser page /call
+    participant A as app.py
+    A->>B: page rings
+    C->>B: Answer
+    B->>A: answer
+    A->>B: "Your parcel comes on Tuesday, morning. Will you be there?"
+    B->>C: speaks
+    C->>B: "Not today, Wednesday evening"
+    B->>A: said + the text
+    Note over A: call_turn() uses customer_says(),<br/>the same code as the chat
+    A->>B: "Wednesday 30 Dec, evening. Is this correct?"
+    C->>B: "Yes"
+    B->>A: said + "yes"
+    A->>B: "Thank you" and the call ends
+```
+
+- **The browser is only ears and mouth.** It turns voice into text and text into voice (Web Speech API). What to say and what to book is decided by the same code as in the chat, with the same slot limit and the same "yes" before anything changes.
+- **It cannot say more than our fixed sentences.** A voice bot where the AI speaks freely could promise a discount. This one can't.
+- **Private details stay out.** The browser maker hears the customer, so `aloud()` never lets a name or an address be spoken, and a new address goes through the chat.
+- **Speech is messy.** The browser writes "मंडे इवनिंग" for "Monday evening" and "5 p.m." with dots, so the word lists know these spellings (FIX-03).
+
+**Alternatives:** Bolna can ring a real Indian phone and call our own functions, but its trial rings only verified numbers, and customers' numbers would go to a third party. That is the next step when Dellivery wants real calls. Twilio's trial can only start calls with its own templates.
+
 **Why it doesn't touch booked re-attempts:** the TMS docs have a call to book a re-attempt, but none to move or cancel one. A second booking would send the courier twice.
 
 ## Data model
@@ -81,7 +109,7 @@ flowchart TD
 | `shipments` | one failed parcel | our copy of the NDR, plus the outcome |
 | `conversations` | one chat | stage, language, and the draft of what we know so far |
 | `visits` | one planned first delivery (sample data) | day, slot, how often we tried, how often it was moved |
-| `messages` | one chat bubble | from the customer, the agent, the desk or the simulated call |
+| `messages` | one chat bubble | from the customer, the agent, the desk or the call |
 | `events` | one line of a parcel's timeline | failed, contacted, replied, booked, handed over |
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
 | `opt_outs` | one number that said STOP | stored as a hash, checked before every message |

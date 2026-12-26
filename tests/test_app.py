@@ -567,6 +567,119 @@ def test_ai_down_means_rules_decide(monkeypatch):
     assert app.row("SELECT COUNT(*) n FROM ai_calls WHERE ok=0")["n"] == len(app.AI_MODELS)
 
 
+# -- The call in the browser (section 11) --------------------------------------------
+
+def ringing(lang="en", day="2026-12-29", slot="morning"):
+    """A sample parcel whose two messages had no answer, so now the call rings. Today is Monday, Dec 28."""
+    awb = visit(day, slot, lang)
+    for _ in range(3):
+        app.work_on_visit(awb, right_now=True)
+    return awb, app.visit_of(awb)["conversation_id"]
+
+
+def call(chat, event, text="", lang=""):
+    r = client.post(f"/api/call/{chat}", json={"event": event, "text": text, "lang": lang})
+    return r.json() if r.status_code == 200 else r.status_code
+
+
+def kinds(awb):
+    return [e["kind"] for e in app.rows("SELECT kind FROM events WHERE awb=? ORDER BY id", awb)]
+
+
+def test_call_page_rings_only_when_we_call():
+    awb = visit("2026-12-29")
+    chat = app.visit_of(awb)["conversation_id"]
+    assert '"on": false' in client.get(f"/call/{chat}").text and call(chat, "answer") == 409
+    awb, chat = ringing()
+    page = client.get(f"/call/{chat}").text
+    assert '"on": true' in page and "not a phone call" in page and "__CALL__" not in page
+    assert client.get("/call/nope").status_code == 404
+    assert client.get(f"/call/{start(parcel())[0]}").status_code == 404          # the pilot chats have no call
+
+
+@pytest.mark.parametrize("lang, words, voice", [("en", ["not today, Wednesday at 5 p.m.", "yes"], "en-IN"), ("hi", ["वेडनेसडे इवनिंग", "यस"], "hi-IN"),
+                                                ("hi", ["कल नहीं, परसों शाम को", "हाँ सही है"], "hi-IN"), ("ta", ["இல்லை, புதன்கிழமை மாலை", "ஆமாம்"], "ta-IN")])
+def test_call_moves_the_delivery(lang, words, voice):
+    awb, chat = ringing(lang)
+    assert call(chat, "answer")["voice"] == voice
+    answer = call(chat, "said", words[0])
+    assert not answer["over"] and plan(awb) == ("2026-12-29", "morning", "planned")      # nothing moves before the yes
+    assert call(chat, "said", words[1])["over"]
+    assert plan(awb) == ("2026-12-30", "evening", "confirmed")
+    assert kinds(awb)[-6:] == ["call_answered", "customer_replied", "customer_replied", "trip_moved", "delivery_confirmed", "call_ended"]
+    assert tms.writes == [] and call(chat, "said", "Thursday morning") == 409             # after the call nobody can change it here
+
+
+@pytest.mark.parametrize("words", ["not today", "I need to reschedule it to some other day", "I am out of station", "I'm not at home tomorrow"])
+def test_call_understands_no_without_a_new_day(words):
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert "When should we bring it?" in call(chat, "said", words)["say"] and plan(awb)[2] == "planned"
+
+
+def test_call_offers_only_days_with_room(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    for slot in app.SLOTS:
+        visit("2026-12-30", slot)
+    awb, chat = ringing()
+    call(chat, "answer")
+    say_ = call(chat, "said", "Wednesday evening")["say"]
+    assert "already full" in say_ and "Tuesday 29, Thursday 31" in say_ and "Wednesday" not in say_
+
+
+def test_no_day_with_room_goes_to_the_team(monkeypatch):
+    awb, chat = ringing()
+    monkeypatch.setattr(app, "SLOT_LIMIT", 0)
+    call(chat, "answer")
+    assert "our team" in call(chat, "said", "Wednesday evening")["say"] and plan(awb)[2] == "with_team"
+
+
+def test_call_never_says_name_or_address():
+    for lang in ("en", "hi", "ta"):
+        awb, chat = ringing(lang)
+        ship = app.row("SELECT * FROM shipments WHERE awb=?", awb)
+        spoken = call(chat, "answer")["say"] + call(chat, "said", "who is this")["say"]
+        assert not any(x in spoken for x in (ship["name"].split()[0], ship["line1"], ship["pincode"], ship["phone"]))
+    awb, chat = ringing()
+    call(chat, "answer")
+    answer = call(chat, "said", "my address is wrong, it is 22, MG Road, near SBI bank, 560001")
+    assert answer["over"] and "in the chat" in answer["say"] and "MG Road" not in answer["say"]
+    assert "MG Road" in app.rows("SELECT text FROM messages WHERE conversation_id=? ORDER BY id", chat)[-1]["text"]      # the chat goes on
+
+
+def test_silence_decline_and_hang_up_change_nothing():
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert "did not hear" in call(chat, "silence")["say"]
+    assert call(chat, "silence")["over"] and plan(awb)[2] == "planned"
+    assert not call(chat, "answer")["over"]                 # a missed call can still be answered later
+    for event in ("decline", "hangup"):
+        awb, chat = ringing()
+        assert call(chat, event)["over"] and plan(awb) == ("2026-12-29", "morning", "planned") and not app.visit_of(awb)["answered"]
+
+
+def test_stop_on_the_call():
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert call(chat, "said", "stop")["over"] and app.has_opted_out(app.row("SELECT phone FROM shipments WHERE awb=?", awb)["phone"])
+    assert call(chat, "answer") == 409
+
+
+def test_call_can_change_language():
+    awb, chat = ringing("en")
+    call(chat, "answer")
+    assert call(chat, "language", lang="ta")["voice"] == "ta-IN"
+    assert "புதன்" in call(chat, "said", "Wednesday evening", lang="ta")["say"]      # English words don't switch it back
+
+
+@pytest.mark.parametrize("text, day, no", [("not today", "", True), ("kal nahi", "", True), ("कल नहीं", "", True), ("நாளை வேண்டாம்", "", True), ("I can't tomorrow", "", True),
+                                           ("tomorrow is not possible", "", True), ("not today, Monday", "monday", False), ("I want it tomorrow", "tomorrow", False),
+                                           ("why not tomorrow", "tomorrow", False), ("tomorrow, no problem", "tomorrow", True), ("do not cancel come tomorrow", "tomorrow", False)])
+def test_a_refused_day_is_not_a_wish(text, day, no):
+    seen = app.read_rules(text)
+    assert (seen["day"], seen["no"], seen["return"]) == (day, no, False)
+
+
 # -- API and screens ---------------------------------------------------------------
 
 def test_reader_check_runs():
@@ -621,6 +734,7 @@ def test_screens():
     before.run()
     for _ in range(3):
         next(b for b in before.button if b.label.startswith("Don't answer")).click().run()
+    assert any(f"/call/{app.visit_of(awb)['conversation_id']}" in str(x.proto) for x in before.get("link_button"))
     next(b for b in before.button if b.label.startswith("Press 1")).click().run()
     assert not before.exception and plan(awb)[2] == "confirmed"
 

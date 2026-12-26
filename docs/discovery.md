@@ -45,11 +45,11 @@ The console shows "rescued" (booked, address fixed or prepaid) from day one. **A
 
 Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover, simple settings per brand.
 
-**Extra, on sample data: ask before the trip.** A message the day before, a reminder on the day, a call an hour before the driver leaves. Nobody answers: move the parcel to Saturday, or the latest allowed day, with a limit per slot. The TMS lists only failed parcels, so these deliveries are made up and the call is simulated.
+**Extra, on sample data: ask before the trip.** A message the day before, a reminder on the day, a call an hour before the driver leaves. Nobody answers: move the parcel to Saturday, or the latest allowed day, with a limit per slot. The TMS lists only failed parcels, so these deliveries are made up. The call runs in the browser: it speaks, listens and can book another slot, but no phone rings.
 
 ## Not in scope for the pilot
 
-- **Real phone calls and WhatsApp itself.** The chat is a web page. WhatsApp needs a business account and approved templates.
+- **Real phone calls and WhatsApp itself.** Chat and call are web pages. WhatsApp needs a business account and approved templates, phone calls need a provider and a registered number.
 - **Refunds, discounts, complaints about the product.** Nobody may promise them, so a person gets these chats.
 - **Moving a re-attempt that is already booked.** The desk does that, because a double booking gets the courier penalised.
 

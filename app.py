@@ -42,11 +42,13 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from typing import Literal
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 load_dotenv()
 
@@ -389,30 +391,41 @@ def any_of(words):
 
 
 # Order matters: "day after tomorrow" must be tried before "tomorrow".
+# FIX-03: in a call the browser writes English words in Hindi or Tamil letters ("मंडे इवनिंग"
+# for "Monday evening"), so those spellings are in the lists too.
 DAY_WORDS = [
     ("in_3_days", any_of(r"in (?:3|three) days|(?:3|three) days (?:later|from now)|after (?:3|three) days|(?:3|teen) din (?:baad|ke baad)|"
                          r"तीन दिन बाद|3 दिन बाद|மூன்று நாட்கள் கழித்து|3 நாட்கள் கழித்து|moonu naal kazhichu")),
     ("day_after_tomorrow", any_of(r"(?:the )?day after(?: tomorrow| tmrw| tom)?|par?so+n?|(?:2|two) days later|in (?:2|two) days|do din baad|"
                                   r"परसों|परसो|दो दिन बाद|நாளை மறுநாள்|நாளைக்கு மறுநாள்|நாளன்னைக்கு|மறுநாள்|naa?lai(?:kku|ku)? maru ?naa?l|naa?la(?:nni|nai)kku")),
-    ("tomorrow", any_of(r"tomorrow|tommorow|tomorow|tommorrow|tmrw|tmr|tomo|kal|kall|कल|நாளைக்கு|நாளை|naa?lai|naa?lai(?:kku|ku)|naa?laiki")),
-    ("today", any_of(r"today|tonight|right now|aaj|aj|abhi|आज|अभी|இன்றைக்கு|இன்னைக்கு|இன்று|இப்போது|இப்பவே|inn?ai?kku|inniku|indru|ippo(?:ve)?")),
-    ("monday", any_of(r"monday|mon|somvaa?r|somwaa?r|सोमवार|திங்கட்கிழமை|திங்கள்கிழமை|திங்கள்|thing(?:al|a)(?:kizhamai)?")),
-    ("tuesday", any_of(r"tuesday|tues?|mangalvaa?r|mangalwaa?r|मंगलवार|செவ்வாய்க்கிழமை|செவ்வாய்|sevvai|chevvai")),
-    ("wednesday", any_of(r"wednesday|wed|budhvaa?r|budhwaa?r|बुधवार|புதன்கிழமை|புதன்|budhan|pudhan")),
-    ("thursday", any_of(r"thursday|thurs?|guruvaa?r|guruwaa?r|गुरुवार|गुरूवार|बृहस्पतिवार|வியாழக்கிழமை|வியாழன்|viyazhan")),
-    ("friday", any_of(r"friday|fri|shukrava?a?r|shukrawaa?r|शुक्रवार|வெள்ளிக்கிழமை|வெள்ளி|velli")),
-    ("saturday", any_of(r"saturday|sat|shanivaa?r|shaniwaa?r|शनिवार|சனிக்கிழமை|சனி|sani(?:kizhamai)?")),
-    ("sunday", any_of(r"sunday|sun|ravivaa?r|raviwaa?r|itvaa?r|itwaa?r|रविवार|इतवार|ஞாயிற்றுக்கிழமை|ஞாயிறு|nyaayiru|nyayiru")),
+    ("tomorrow", any_of(r"tomorrow|tommorow|tomorow|tommorrow|tmrw|tmr|tomo|kal|kall|कल|நாளைக்கு|நாளை|naa?lai|naa?lai(?:kku|ku)|naa?laiki|टुमॉरो|टुमारो|டுமாரோ")),
+    ("today", any_of(r"today|tonight|right now|aaj|aj|abhi|आज|अभी|இன்றைக்கு|இன்னைக்கு|இன்று|இப்போது|இப்பவே|inn?ai?kku|inniku|indru|ippo(?:ve)?|टुडे|டுடே")),
+    ("monday", any_of(r"monday|mon|somvaa?r|somwaa?r|सोमवार|திங்கட்கிழமை|திங்கள்கிழமை|திங்கள்|thing(?:al|a)(?:kizhamai)?|मंडे|मन्डे|மண்டே|மன்டே")),
+    ("tuesday", any_of(r"tuesday|tues?|mangalvaa?r|mangalwaa?r|मंगलवार|செவ்வாய்க்கிழமை|செவ்வாய்|sevvai|chevvai|ट्यूसडे|ट्यूज़डे|ट्यूजडे|டியூஸ்டே|ட்யூஸ்டே")),
+    ("wednesday", any_of(r"wednesday|wed|budhvaa?r|budhwaa?r|बुधवार|புதன்கிழமை|புதன்|budhan|pudhan|वेडनेसडे|वेडनसडे|வெட்னஸ்டே|வெனஸ்டே")),
+    ("thursday", any_of(r"thursday|thurs?|guruvaa?r|guruwaa?r|गुरुवार|गुरूवार|बृहस्पतिवार|வியாழக்கிழமை|வியாழன்|viyazhan|थर्सडे|தர்ஸ்டே|தேர்ஸ்டே")),
+    ("friday", any_of(r"friday|fri|shukrava?a?r|shukrawaa?r|शुक्रवार|வெள்ளிக்கிழமை|வெள்ளி|velli|फ्राइडे|फ्रायडे|ஃப்ரைடே|பிரைடே")),
+    ("saturday", any_of(r"saturday|sat|shanivaa?r|shaniwaa?r|शनिवार|சனிக்கிழமை|சனி|sani(?:kizhamai)?|सैटरडे|सेटरडे|சாட்டர்டே|சட்டர்டே")),
+    ("sunday", any_of(r"sunday|sun|ravivaa?r|raviwaa?r|itvaa?r|itwaa?r|रविवार|इतवार|ஞாயிற்றுக்கிழமை|ஞாயிறு|nyaayiru|nyayiru|संडे|सन्डे|சண்டே")),
     ("later", any_of(r"next week|next month|after (?:a|one) week|(?:[4-9]|\d\d) days(?: later)?|agle hafte|agle mahine|ek hafte baad|"
                      r"अगले हफ्ते|अगले हफ़्ते|अगले महीने|एक हफ्ते बाद|அடுத்த வாரம்|அடுத்த மாதம்|adutha vaaram")),
 ]
 SLOT_WORDS = [
     ("any", any_of(r"any ?time|whenever|kabhi bhi|kisi bhi (?:time|samay)|कभी भी|किसी भी समय|எப்போது வேண்டுமானாலும்|எப்பவும்|eppo ?venumn?aa?lum")),
-    ("morning", any_of(r"morning|subah|subha|savere|सुबह|सवेरे|காலையில்|காலை|kaa?lai(?:la|yil)?")),
-    ("afternoon", any_of(r"afternoon|noon|dopahar|dopeher|dophar|dupahar|दोपहर|மதியம்|மத்தியானம்|பிற்பகல்|mad(?:h)?iyam|mathiyam|mathiyaanam")),
-    ("evening", any_of(r"evening|evng|night|tonight|shaa?m|raat|शाम|रात|மாலையில்|மாலை|சாயங்காலம்|இரவு|maalai(?:la|yil)?|saa?yang?kaalam|saayandharam")),
+    ("morning", any_of(r"morning|subah|subha|savere|सुबह|सवेरे|காலையில்|காலை|kaa?lai(?:la|yil)?|मॉर्निंग|मोर्निंग|மார்னிங்")),
+    ("afternoon", any_of(r"afternoon|noon|dopahar|dopeher|dophar|dupahar|दोपहर|மதியம்|மத்தியானம்|பிற்பகல்|mad(?:h)?iyam|mathiyam|mathiyaanam|आफ्टरनून|आफ़्टरनून|ஆஃப்டர்நூன்|ஆப்டர்நூன்")),
+    ("evening", any_of(r"evening|evng|night|tonight|shaa?m|raat|शाम|रात|மாலையில்|மாலை|சாயங்காலம்|இரவு|maalai(?:la|yil)?|saa?yang?kaalam|saayandharam|इवनिंग|ईवनिंग|ஈவினிங்|ஈவ்னிங்")),
 ]
-CLOCK = re.compile(r"\b(\d{1,2})(?::\d\d)?\s*(am|pm|baje|o'?clock|mani|बजे|மணி)", re.I)
+CLOCK = re.compile(r"\b(\d{1,2})(?::\d\d)?\s*(a\.?m\b\.?|p\.?m\b\.?|baje|o'?clock|mani|बजे|மணி)", re.I)
+# FIX-04: "not today" was read as "today". The day (D) is refused if a "not" stands right before or after it.
+CANT = r"(?:do|does|did|ca|wo|is|are|was|were|would|could|should)n'?t"
+NOT_THAT_DAY = re.compile(r"(?<!why )\b(?:not|never|cannot|mat|" + CANT + r")\b(?! you)(?:(?!cancel|return|problem)[^.,DS]){0,25}D|"
+                          r"D\W*(?:ko\W+|को\W+)?(?:S\W*)?(?:(?:ko|को|is|will|would|does)\W+)?(?:nah?i+n?\b|nhi\b|mat\b|not\b|" + CANT + r"\b|no\b(?! problem| issue)|नहीं|नही|मत|இல்லை|இல்ல|வேண்டாம்|முடியாது|vendaa?m|illai?\b|mudiyaa?dh?u)(?![^.]*S)")
+# "Will you be there?" can be a no without the word no
+CANT_COME = any_of(r"re-?schedule\w*|postpone\w*|(?:some |any )?other (?:day|time)|another (?:day|time)|different (?:day|time)|not (?:be )?(?:there|home|at home|available|free|possible)|"
+                   r"wo ?n'?t be (?:there|home|at home|available|free)|out of (?:town|station)|travelling|traveling|busy|(?:kisi )?(?:aur|doosre|dusre) (?:din|time|samay)|ghar (?:pe|par) nah?i+n?|"
+                   r"nah?i+n? (?:rahunga|rahungi|hounga|houngi|milunga|milungi|aa(?:unga|ungi))|(?:किसी )?(?:और|दूसरे) (?:दिन|समय|टाइम)|घर (?:पर|पे) नहीं|नहीं (?:रहूंगा|रहूँगा|रहूंगी|रहूँगी|होऊंगा|मिलूंगा|मिलूंगी)|"
+                   r"बाहर|बिज़ी|बिजी|रीशेड्यूल|வேறு (?:நாள்|நேரம்)|வேற (?:நாள்|நேரம்)|இருக்க ?மாட்டேன்|வீட்டில் இல்லை|முடியாது|வெளியூர்|பிஸி|vera (?:naal|neram)|irukka ?maatt?en")
 MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
 MONTH_DATE = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({MONTHS})[a-z]*\b|\b({MONTHS})[a-z]*\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 DAY_NUMBER = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th|\s*(?:tarikh|taarikh|तारीख|தேதி))(?=\W|$)", re.I)
@@ -448,8 +461,8 @@ WORDS = {   # what the customer says -> what it means
                       r"dimaag mat (?:khao|kharab karo)|बेकार|बकवास|पागल|मूर्ख|गधे|साले|हरामी|कमीने|பயனற்றவர்கள்|பயனற்ற|முட்டாள்(?:கள்)?|தொல்லை(?: செய்யாதீர்கள்)?|நாயே|loosu|muttaa?l|poda"),
     "thanks": any_of(r"thanks?(?: you| u)?|thx|dhanya?vaa?d|shukriya|धन्यवाद|शुक्रिया|நன்றி|nandri"),
     "yes": any_of(r"yes|yeah|yep|yup|ya|yess+|ok(?:ay|ie)?|k|sure|correct|right|fine|good|works|confirm(?:ed)?|perfect|go ahead|haa?n+|haa?n ?ji|ji haa?n|sahi(?: hai)?|theek(?: hai)?|thee?k|thik(?: hai)?|bilkul|done|"
-                  r"हाँ|हां|जी|सही(?: है)?|ठीक(?: है)?|बिल्कुल|ओके|ஆமாம்|ஆமா|ஆம்|சரி(?:தான்|யானது)?|ஓகே|aamaa?m?|aam|sari|seri|correctu") ,
-    "no": any_of(r"no|nope|nah|not (?:correct|right|ok|okay|fine)|incorrect|wrong|nah?i+n?|nhi|galat(?: hai)?|नहीं|नही|ग़लत|गलत(?: है)?|இல்லை|இல்ல|தவறு|தப்பு|illai?|thavaru|thappu"),
+                  r"हाँ|हां|जी|सही(?: है)?|ठीक(?: है)?|बिल्कुल|ओके|ஆமாம்|ஆமா|ஆம்|சரி(?:தான்|யானது)?|ஓகே|यस|येस|யெஸ்|எஸ்(?![\u0B80-\u0BFF])|aamaa?m?|aam|sari|seri|correctu") ,
+    "no": any_of(r"no|nope|nah|not (?:correct|right|ok|okay|fine)|incorrect|wrong|nah?i+n?|nhi|galat(?: hai)?|नहीं|नही|ग़लत|गलत(?: है)?|இல்லை|இல்ல|नो|நோ(?![\u0B80-\u0BFF])|தவறு|தப்பு|illai?|thavaru|thappu"),
     "call_first": any_of(r"call (?:me )?(?:before|first|once before)(?: (?:coming|delivery|you come))?|aane se pehle (?:call|phone)(?: kar(?:o|na|lena|dena))?|(?:call|phone) kar(?:ke| ke) aana|आने से पहले (?:फ़ोन|फोन|कॉल)(?: कर(?:ें|ना|लेना|दें))?|வருவதற்கு முன்(?:னால்)? (?:போன்|கால்)(?: பண்ணுங்க| செய்யுங்கள்)?"),
 }
 QUESTIONS = {
@@ -651,17 +664,27 @@ def read_rules(text):
     rest = DAY_NUMBER.sub(" ", rest)
     # FIX-02: "kal nahi, parso aana" (not tomorrow, the day after) booked tomorrow, because
     # the list order decided. Now the position in the sentence decides: the last one wins.
+    marked = text.lower()                    # the whole message with D for a day and S for a time of day
+    for letter, words in (("D", DAY_WORDS), ("S", SLOT_WORDS)):
+        for _, pattern in words:
+            marked = pattern.sub(letter, marked)
     slots = in_order(SLOT_WORDS, rest)[0] + [slot_from_clock(int(m.group(1)), m.group(2)) for m in CLOCK.finditer(rest)]
     day_words, rest = in_order(DAY_WORDS, rest)
     days += day_words
     rest = CLOCK.sub(" ", in_order(SLOT_WORDS, rest)[1])
     slots = [s for s in dict.fromkeys(slots) if s != "any"] or slots[:1]
     seen["day"], seen["slot"] = (days or [""])[-1], (slots or [""])[-1]
+    refused = len(days) == 1 and len(slots) < 2 and bool(NOT_THAT_DAY.search(marked))
+    if refused:
+        seen["day"] = seen["slot"] = ""
+        if not seen["not_ordered"]:          # "நாளை வேண்டாம்", "kal nahi chahiye": not on that day, but still wanted
+            seen["return"] = bool(WORDS["return"].search(NOT_THAT_DAY.sub(" ", marked)))
     if seen["day"] == "today" and not seen["slot"] and (seen["prepaid"] or seen["question"] == "other"):
         seen["day"] = ""                     # "I will pay now", "who won today?" are not about the delivery day
 
     for name in ("delivery", "no", "yes", "thanks"):
         seen[name] = take(WORDS[name]) or seen[name]
+    seen["no"] = seen["no"] or refused
     if seen["no"] and seen["yes"]:           # "theek nahi hai" = not okay
         seen["yes"] = False
     left = re.sub(r"\[[A-Z]+\]|[\W\d_]+", " ", FILLER.sub(" ", rest)).strip()
@@ -683,7 +706,7 @@ def in_order(patterns, text):
 
 
 def slot_from_clock(hour, unit):
-    unit = unit.lower()
+    unit = unit.lower().replace(".", "")          # speech-to-text writes "5 p.m."
     if unit == "pm" and hour < 12:
         hour += 12
     elif unit not in ("am", "pm") and hour < 7:      # "5 baje" means 5 in the evening
@@ -715,6 +738,7 @@ Words like [ADDRESS], [LANDMARK], [PINCODE], [PHONE], [NAME] replace private det
 
 language: en, hi (Devanagari), hinglish (Hindi in Roman letters), ta (Tamil in any letters)
 answer: does the message agree (yes) or disagree (no) with our last question? none if it does neither.
+  If we asked "will you be there" and they can't, or want another time, it is no.
 wants: every action the customer clearly asks for now:
   delivery = bring the parcel (again); address_change = address or pincode is wrong or a new one is given;
   pay_online = pay by UPI, card or link instead of cash; return = cancel, refuse, or never ordered;
@@ -818,6 +842,8 @@ def read_message(text, conv, ship):
     masked, address = split_address(clean, conv["draft"].get("asked", ""))
     seen = read_rules(masked)
     language = detect_language(masked, conv["lang"])
+    if conv["draft"].get("asked") == "visit" and not seen["day"] and CANT_COME.search(masked):
+        seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
     if not seen["sure"] and OPENROUTER_API_KEY:
         form = ask_ai(hide_known(masked, ship), conv["draft"].get("asked", ""), conv["id"])
         if form:
@@ -916,10 +942,21 @@ TEXT = {
     "en": "Reminder: your {brand} parcel is planned for {day}, {slot}.", "hinglish": "Reminder: aapka {brand} parcel {day}, {slot} ko aane wala hai.",
     "hi": "रिमाइंडर: आपका {brand} पार्सल {day}, {slot} को आने वाला है।", "ta": "நினைவூட்டல்: உங்கள் {brand} பார்சல் {day}, {slot} வரும்."},
 "before_call": {
-    "en": "Hello {name}, this is an automated call from Dellivery. Your {brand} parcel comes on {day}, {slot}. Will you be there?",
-    "hinglish": "Hello {name}, yeh Dellivery ka automated call hai. Aapka {brand} parcel {day}, {slot} ko aa raha hai. Kya aap wahan honge?",
-    "hi": "नमस्ते {name}, यह Dellivery का ऑटोमेटेड कॉल है। आपका {brand} पार्सल {day}, {slot} को आ रहा है। क्या आप वहाँ होंगे?",
-    "ta": "வணக்கம் {name}, இது Dellivery-யின் தானியங்கி அழைப்பு. உங்கள் {brand} பார்சல் {day}, {slot} வருகிறது. நீங்கள் அங்கே இருப்பீர்களா?"},
+    "en": "Hello, this is an automated call from Dellivery. Your {brand} parcel comes on {day}, {slot}. Will you be there?",
+    "hinglish": "Hello, yeh Dellivery ka automated call hai. Aapka {brand} parcel {day}, {slot} ko aa raha hai. Kya aap wahan honge?",
+    "hi": "नमस्ते, यह Dellivery का ऑटोमेटेड कॉल है। आपका {brand} पार्सल {day}, {slot} को आ रहा है। क्या आप वहाँ होंगे?",
+    "ta": "வணக்கம், இது Dellivery-யின் தானியங்கி அழைப்பு. உங்கள் {brand} பார்சல் {day}, {slot} வருகிறது. நீங்கள் அங்கே இருப்பீர்களா?"},
+"call_again": {
+    "en": "Sorry, I did not hear you. Please say it once more.", "hinglish": "Maaf kijiye, sunai nahi diya. Ek baar phir boliye.",
+    "hi": "माफ़ कीजिए, सुनाई नहीं दिया। कृपया एक बार फिर बोलिए।", "ta": "மன்னிக்கவும், கேட்கவில்லை. தயவுசெய்து இன்னொரு முறை சொல்லுங்கள்."},
+"call_silent": {
+    "en": "I can't hear you. You can still answer in the chat. Goodbye.", "hinglish": "Aapki awaaz nahi aa rahi. Aap chat mein jawab de sakte hain. Namaste.",
+    "hi": "आपकी आवाज़ नहीं आ रही। आप चैट में जवाब दे सकते हैं। नमस्ते।", "ta": "உங்கள் குரல் கேட்கவில்லை. நீங்கள் சாட்டில் பதில் அனுப்பலாம். வணக்கம்."},
+"call_use_chat": {
+    "en": "Please don't say an address in this call. My question is waiting for you in the chat. Goodbye.",
+    "hinglish": "Address is call par mat boliye. Mera sawaal chat mein hai, wahan jawab dijiye. Namaste.",
+    "hi": "कृपया पता इस कॉल पर मत बोलिए। मेरा सवाल चैट में है, वहाँ जवाब दीजिए। नमस्ते।",
+    "ta": "இந்த அழைப்பில் முகவரியைச் சொல்ல வேண்டாம். என் கேள்வி சாட்டில் உள்ளது, அங்கே பதில் அனுப்புங்கள். வணக்கம்."},
 "before_confirmed": {
     "en": "Thank you. The driver will come on {day}, {slot}.", "hinglish": "Dhanyavaad. Driver {day}, {slot} ko aayega.",
     "hi": "धन्यवाद। ड्राइवर {day}, {slot} को आएगा।", "ta": "நன்றி. டிரைவர் {day}, {slot} வருவார்."},
@@ -1134,7 +1171,7 @@ def t(key, lang, ship, **extra):
     values = {"name": (ship["name"] or "").split(" ")[0], "brand": ship["brand"], "item": ship["item"],
               "amount": f"{ship['cod_amount'] or 0:g}", "line1": ship["line1"], "city": ship["city"], "pincode": ship["pincode"],
               "mode": PAY_MODE["COD" if ship["payment_mode"] == "COD" else "PREPAID"][lang],
-              "days": ", ".join(day_name(d, lang, short=True) for d in open_days())}
+              "days": ", ".join(day_name(d, lang, short=True) for d in days_with_room(ship))}
     if draft_day:
         values["day"] = day_name(date.fromisoformat(draft_day), lang)
     if "slot" in extra:
@@ -1196,8 +1233,11 @@ def add_message(conv, sender, text):
     run("INSERT INTO messages (conversation_id, sender, text, at) VALUES (?,?,?,?)", conv["id"], sender, text, stamp())
 
 
-def customer_says(conversation_id, text):
-    """The whole turn: save, read, decide, write to the TMS, answer. Returns our replies."""
+def customer_says(conversation_id, text, spoken_in=""):
+    """
+    The whole turn: save, read, decide, write to the TMS, answer. Returns our replies.
+    spoken_in is the language of a call. Then the language doesn't change with every word.
+    """
     with chat_lock(conversation_id):
         conv, ship = load_chat(conversation_id)
         add_message(conv, "customer", text)
@@ -1211,7 +1251,7 @@ def customer_says(conversation_id, text):
             save_chat(conv)
             return []                                  # a person of the desk is on this chat
         seen = read_message(text, conv, ship)
-        conv["lang"] = allowed_language(seen["language"], ship["brand"])
+        conv["lang"] = allowed_language(spoken_in or seen["language"], ship["brand"])
         replies = [r for r in decide(conv, ship, seen) if r]
         if conv["before"] and conv["status"] in ("open", "resolved"):
             conv["status"] = "before"                  # section 11 looks after these chats, not send_reminders()
@@ -1381,6 +1421,8 @@ def next_step(conv, ship):
 
     if "reattempt" in d["want"]:
         day = to_date(d.get("day"))
+        if conv["before"] and not days_with_room(ship):
+            return hand_to_team(conv, ship, "every slot of the next days is full")
         if day:
             if day.weekday() == 6:
                 d.pop("day")
@@ -1765,7 +1807,7 @@ def desk_says(conversation_id, text):
 #
 #   day before          message    "Planned for Monday morning. Will you be there?"
 #   3 hours before      message    reminder
-#   1 hour before       call       (simulated: the words are shown in the chat)
+#   1 hour before       call       in the browser: a web page rings, speaks and listens. No phone is dialled
 #   30 minutes before   decide     yes      -> the driver goes
 #                                  no       -> another day, or the weekend
 #                                  silence  -> the weekend, if a slot has room
@@ -1818,6 +1860,13 @@ def weekend_slot(ship, visit):
     return None
 
 
+def days_with_room(ship):
+    """The days that we offer. Before a delivery only days that still have a free slot, the closest one first."""
+    if ship["tenant_id"] != SAMPLE:
+        return open_days()
+    return [d for d in open_days() if any(slot_open(d, s) and has_room(ship, d, s) for s in SLOTS)]
+
+
 def say_before(conv, ship, sender, *keys):
     visit = visit_of(ship["awb"])
     address = f"{ship['line1']}, {ship['city']} {ship['pincode']}"
@@ -1858,7 +1907,7 @@ def work_on_visit(awb, right_now=False):
             run("UPDATE visits SET step=?, tries=tries+1 WHERE awb=?", step + 1, awb)
             conv["draft"]["asked"] = conv["draft"].get("asked") or "visit"
             save_chat(conv)
-            add_event(awb, "call_simulated" if what == "call" else "asked_before_delivery", f"try {visit['tries'] + 1} of {len(CONTACTS)}")
+            add_event(awb, "call_ringing" if what == "call" else "asked_before_delivery", f"try {visit['tries'] + 1} of {len(CONTACTS)}")
             return
         if left > DECIDE_HOURS and not right_now:
             return
@@ -1932,6 +1981,86 @@ def change_visit(conv, ship):
     conv["stage"], d["asked"] = "collect", "visit"         # the address is right now, but will they be there?
     d["day"], d["slot"] = visit["day"], visit["slot"]
     return lines + [t("before_reminder", conv["lang"], ship, on=visit["day"], slot=visit["slot"]), t("before_ask", conv["lang"], ship)]
+
+
+# -- The call ----------------------------------------------------------------
+#
+# The page /call/<chat> rings. The browser turns the customer's voice into text, and our text
+# into a voice. In between runs the same code as in the chat: customer_says(). So a call can
+# do nothing that the chat can't, and the slot limit holds here too.
+# Privacy: Chrome sends the sound to Google and Edge to Microsoft. So the call never says a
+# name or an address, and a new address goes through the chat.
+
+VOICE = {"en": "en-IN", "hi": "hi-IN", "hinglish": "hi-IN", "ta": "ta-IN"}      # what the browser speaks and hears
+RUPEES = {"en": "rupees", "hinglish": "rupaye", "hi": "रुपये", "ta": "ரூபாய்"}
+
+
+def call_is_on(conv):
+    """The call can be answered while the customer's open question is the call, or while it is running."""
+    if not conv or not conv["before"] or conv["human"] or visit_of(conv["awb"])["status"] != "planned":
+        return False
+    last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", conv["id"])
+    return bool(conv["draft"].get("on_call") or (last and last["sender"] == "call"))
+
+
+def call_turn(chat_id, event, text="", lang=""):
+    """
+    One step of a call. event: answer, said, silence, language, decline or hangup.
+    Returns what the voice says next and if the call is over. None = there is no call.
+    """
+    with chat_lock(chat_id):
+        conv, ship = load_chat(chat_id)
+        if not call_is_on(conv):
+            return None
+        lang = allowed_language(lang if lang in VOICE else "hi" if conv["lang"] == "hinglish" else conv["lang"], ship["brand"])
+        d = conv["draft"]
+
+        def end(key, detail):
+            conv["draft"].pop("on_call", None), conv["draft"].pop("silent", None)
+            save_chat(conv)
+            add_event(ship["awb"], "call_ended", detail)
+            return {"say": t(key, lang, ship) if key else "", "voice": VOICE[lang], "over": True}
+
+        if event == "decline":
+            return end("", "declined")
+        if event == "hangup":
+            return end("", "the customer hung up")
+        if event == "silence" and d.get("silent"):
+            return end("call_silent", "nothing heard twice")
+        if event == "said" and text.strip():
+            replies = customer_says(chat_id, text, spoken_in=lang)
+            conv, ship = load_chat(chat_id)
+            conv["draft"].pop("silent", None)
+            if has_opted_out(ship["phone"]) or conv["human"] or conv["stage"] in ("closed", "done", "stopped") or conv["status"] == "with_team":
+                return {**end("", "finished"), "say": aloud(replies, conv, ship)}
+            if conv["draft"].get("asked") in ("line1", "landmark", "pincode") or "address" in conv["draft"].get("want", []):
+                return end("call_use_chat", "a new address goes through the chat")
+            save_chat(conv)
+            return {"say": aloud(replies, conv, ship), "voice": VOICE[lang], "over": False}
+
+        # answer, language, or the first silence: say the open question (again)
+        if event == "answer" and not d.get("on_call"):
+            add_event(ship["awb"], "call_answered", f"in the browser, {LANGUAGE[lang]}")
+        d["on_call"], conv["lang"] = True, lang
+        if event == "silence":
+            d["silent"] = True
+        save_chat(conv)
+        visit = visit_of(ship["awb"])
+        question = t("before_call", lang, ship, on=visit["day"], slot=visit["slot"]) if d.get("asked") == "visit" else ask_again(conv, ship)
+        return {"say": t("call_again", lang, ship) if event == "silence" else aloud([question], conv, ship), "voice": VOICE[lang], "over": False}
+
+
+def aloud(replies, conv, ship):
+    """Our reply as a voice should say it: whole day names, "rupees", and nothing private."""
+    lang = conv["lang"]
+    text = " ".join(line if line[-1] in ".?!।" else line + "." for reply in replies for line in reply.split("\n") if line)
+    for d in [now().date() + timedelta(days=i) for i in range(4)]:
+        text = text.replace(day_name(d, lang, short=True), f"{DAY_NAMES[lang][d.weekday()]} {d.day}")
+    text = re.sub(r"₹\s*(\d+)", rf"\1 {RUPEES[lang]}", text)
+    private = [ship["line1"], ship["landmark"], ship["pincode"], (ship["name"] or "").split(" ")[0]]
+    if any(p and p.lower() in text.lower() for p in private):      # the last net: this should never happen
+        return t("call_use_chat", lang, ship)
+    return text
 
 
 SAMPLE_NAMES = {"en": ["Rahul Menon", "Sneha Iyer", "Arjun Rao"], "hi": ["Pooja Sharma", "Amit Verma", "Neha Gupta"], "ta": ["Karthik Raja", "Divya Kumar", "Meena Selvam"]}
@@ -2131,6 +2260,30 @@ def tms_webhook(token: str, event: dict):
     return {"ok": True}
 
 
+class CallStep(BaseModel):
+    event: Literal["answer", "said", "silence", "language", "decline", "hangup"]
+    text: str = Field("", max_length=500)
+    lang: str = ""
+
+
+@api.post("/api/call/{chat_id}")
+def call_step(chat_id: str, step: CallStep):
+    """The call page asks: what should the voice say now?"""
+    answer = call_turn(chat_id, step.event, step.text, step.lang)
+    if not answer:
+        raise HTTPException(409, "There is no call for this chat right now")
+    return answer
+
+
+@api.get("/call/{chat_id}", response_class=HTMLResponse)
+def call_page(chat_id: str):
+    conv, ship = load_chat(chat_id)
+    if not conv or not conv["before"]:
+        raise HTTPException(404, "Not found")
+    data = {"id": chat_id, "on": call_is_on(conv), "lang": "hi" if conv["lang"] == "hinglish" else conv["lang"], "voices": VOICE}
+    return CALL_PAGE.replace("__CALL__", json.dumps(data).replace("<", "\\u003c"))
+
+
 @api.get("/api/health")
 def health():
     return {"ok": True, "ai": bool(OPENROUTER_API_KEY)}
@@ -2194,7 +2347,7 @@ def bubbles(st, chat_id, for_desk=False):
         role, icon = who[m["sender"]]
         with st.chat_message(role, avatar=icon):
             if m["sender"] == "call":
-                st.caption("Simulated call. A real one would say this:")
+                st.caption("A call in the browser. No phone rings. It says:")
             st.text(m["text"])               # plain text: a customer can't put links or HTML on the desk's screen
             if for_desk:
                 st.caption(f"{m['sender']} · {m['at'][11:16]}")
@@ -2255,8 +2408,12 @@ def customer_screen(st, chat_id):
         return
     st.subheader(f"📦 Dellivery · your {ship['brand']} order")
 
+    plan = visit_of(ship["awb"]) if conv["before"] else None
+
     @st.fragment(run_every=4)                # shows reminders and messages of the desk without a reload
     def live():
+        if plan and visit_of(ship["awb"]) != plan:
+            st.rerun()                       # the call on the other page changed the plan: the buttons must change too
         bubbles(st, chat_id)
 
     live()
@@ -2273,12 +2430,14 @@ def customer_screen(st, chat_id):
 
 
 def before_buttons(st, chat_id, ship):
-    """Demo helpers: answer the simulated call, or don't answer at all and see what happens."""
+    """Answer the call, or don't answer at all and see what happens (a demo helper)."""
     visit = visit_of(ship["awb"])
     if visit["status"] != "planned":
         return ""
     last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", chat_id)
     if last and last["sender"] == "call":
+        st.link_button("📞 Answer the call (opens a new tab)", f"/call/{chat_id}", type="primary")
+        st.caption("This is a call in the browser, not a phone call. Use Chrome or Edge and allow the microphone. Or press a key:")
         yes, no = st.columns(2)
         if yes.button("Press 1: I will be there"):
             return "yes"
@@ -2288,6 +2447,152 @@ def before_buttons(st, chat_id, ship):
         work_on_visit(ship["awb"], right_now=True)
         st.rerun()
     return ""
+
+
+CALL_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call from Dellivery</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 460px; margin: 0 auto; padding: 20px; text-align: center }
+  .note { border: 1px solid #8886; border-radius: 12px; padding: 10px 14px; font-size: 15px }
+  .small { font-size: 13px; opacity: .75 }
+  #phone { font-size: 64px; margin: 18px 0 0 }
+  .ringing #phone { animation: ring .5s infinite alternate }
+  @keyframes ring { from { transform: rotate(-14deg) } to { transform: rotate(14deg) } }
+  @media (prefers-reduced-motion: reduce) { .ringing #phone { animation: none } }
+  button { font: inherit; padding: 11px 22px; margin: 5px; border-radius: 99px; border: 1px solid #8888; cursor: pointer }
+  #answer, #talk { background: #15803d; color: #fff; border: 0 } #decline, #hangup { background: #b91c1c; color: #fff; border: 0 }
+  .chosen { outline: 3px solid #2563eb }
+  #state { min-height: 1.6em; font-weight: 600 }
+  #log { list-style: none; padding: 0; text-align: left } #log li { margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: #8882 }
+  #log li.me { margin-left: 48px; background: #2563eb33 }
+  input { font: inherit; padding: 9px; border-radius: 10px; border: 1px solid #8888; width: 60% }
+  [hidden] { display: none }
+</style></head><body>
+<p class="note"><b>This is a call in your browser, not a phone call.</b><br>No phone rings and no number is dialled.</p>
+<div id="phone" aria-hidden="true">📞</div>
+<h1>Dellivery</h1>
+<p id="state" role="status"></p>
+<div id="languages" hidden><button data-lang="en">English</button><button data-lang="hi">हिन्दी</button><button data-lang="ta">தமிழ்</button></div>
+<div id="ringing" hidden><button id="answer">Answer</button><button id="decline">Decline</button></div>
+<div id="incall" hidden><button id="talk">🎤 Speak</button><button id="hangup">Hang up</button>
+  <form id="typed"><input id="words" maxlength="500" aria-label="Your answer" placeholder="Or type your answer" autocomplete="off"><button>Send</button></form></div>
+<p id="hint" class="small"></p>
+<ol id="log"></ol>
+<p class="small">Your browser turns your voice into text. Chrome sends the sound to Google for this, Edge to Microsoft.
+Please don't say your address or phone number here. Use the chat for that.</p>
+<script>
+const CALL = __CALL__;
+const $ = id => document.getElementById(id);
+const Ears = window.SpeechRecognition || window.webkitSpeechRecognition;     // the browser's own speech-to-text
+const mouth = window.speechSynthesis;                                        // and its text-to-speech
+let lang = CALL.lang, turn = 0, ears = null, calling = false, spoken = [];
+
+function show(state) {                       // ringing, incall or over
+  document.body.className = state;
+  for (const part of ["ringing", "incall"]) $(part).hidden = part !== state;
+  $("languages").hidden = state === "over";
+}
+function add(who, text) {
+  const line = document.createElement("li");
+  line.className = who;
+  line.textContent = (who === "me" ? "You: " : "Dellivery: ") + text;        // textContent: words can never become code
+  $("log").append(line);
+}
+function quiet() {                           // stop talking and stop listening
+  if (mouth) mouth.cancel();
+  if (ears) { const old = ears; ears = null; old.abort(); }
+}
+function pickVoice(code) {
+  const all = mouth ? mouth.getVoices() : [], same = v => v.lang.replace("_", "-").toLowerCase();
+  const exact = all.filter(v => same(v) === code.toLowerCase()), near = all.filter(v => same(v).startsWith(code.slice(0, 2)));
+  return exact.find(v => /natural|google/i.test(v.name)) || exact[0] || near[0];
+}
+async function voicesReady() {               // Chrome loads its voices a moment later
+  for (let i = 0; mouth && !mouth.getVoices().length && i < 10; i++) await new Promise(ok => setTimeout(ok, 100));
+}
+async function speak(text, code, mine) {
+  const voice = pickVoice(code);
+  $("hint").textContent = voice ? "" : "This browser has no voice for this language, so please read the text. Edge has Hindi and Tamil voices.";
+  if (!voice) return new Promise(ok => setTimeout(ok, Math.min(5000, 800 + text.length * 40)));
+  for (const part of text.match(/[^.?!।]+[.?!।]*/g) || []) {                  // short pieces: Chrome cuts long ones off
+    if (mine !== turn) return;
+    await new Promise(ok => {
+      const words = new SpeechSynthesisUtterance(part.trim());
+      spoken.push(words);                    // keep it, or Chrome may forget to tell us that it is finished
+      Object.assign(words, { voice, lang: voice.lang, onend: ok, onerror: ok });
+      setTimeout(ok, 3000 + part.length * 130);
+      mouth.speak(words);
+    });
+  }
+  spoken = [];
+}
+function listen(code) {
+  if (!Ears) { $("state").textContent = "Your turn: type your answer"; $("hint").textContent = "This browser can't listen. Chrome and Edge can."; return; }
+  quiet();
+  const me = ears = new Ears();
+  let heard = "", problem = "";
+  me.lang = code;
+  me.interimResults = true;
+  me.onresult = e => { heard = [...e.results].map(r => r[0].transcript).join(" ").trim(); $("state").textContent = "🎤 " + heard; };
+  me.onerror = e => { problem = e.error; };
+  me.onend = () => {
+    if (me !== ears) return;                 // we stopped it ourselves
+    ears = null;
+    if (heard) return next("said", heard);
+    if (problem === "" || problem === "no-speech") return next("silence");
+    $("state").textContent = "Your turn: type your answer";
+    $("hint").textContent = problem === "not-allowed" ? "The microphone is blocked. Allow it next to the address bar and press Speak, or type."
+      : "The browser can't listen right now (" + problem + "). Press Speak to try again, or type.";
+  };
+  $("state").textContent = "🎤 Listening. Please speak";
+  me.start();
+}
+async function next(event, text = "") {      // tell our server what happened, then say its answer
+  quiet();
+  const mine = ++turn;
+  if (text) add("me", text);
+  $("state").textContent = "...";
+  let answer;
+  try {
+    const reply = await fetch("/api/call/" + CALL.id, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event, text, lang }) });
+    if (reply.status === 409) return end("This call is over");
+    if (!reply.ok) throw new Error(reply.status);
+    answer = await reply.json();
+  } catch (e) {
+    $("state").textContent = "No connection. Press Speak or type to try again";
+    return;
+  }
+  if (mine !== turn) return;
+  if (answer.say) {
+    add("agent", answer.say);
+    $("state").textContent = "Dellivery is speaking";
+    await speak(answer.say, answer.voice, mine);
+  }
+  if (mine !== turn) return;
+  if (answer.over) end("Call ended. The chat shows what was decided"); else listen(answer.voice);
+}
+function end(text) { turn++; calling = false; quiet(); show("over"); $("state").textContent = text; }
+function choose(code) {
+  lang = code;
+  for (const b of document.querySelectorAll("[data-lang]")) b.classList.toggle("chosen", b.dataset.lang === code);
+}
+
+for (const b of document.querySelectorAll("[data-lang]")) b.onclick = () => { choose(b.dataset.lang); if (calling) next("language"); };
+$("answer").onclick = async () => { calling = true; show("incall"); await voicesReady(); next("answer"); };
+$("decline").onclick = () => { next("decline"); end("You declined the call. You can still answer in the chat"); };
+$("hangup").onclick = () => { next("hangup"); end("You hung up. You can still answer in the chat"); };
+$("talk").onclick = () => { turn++; listen(CALL.voices[lang]); };
+$("typed").onsubmit = e => { e.preventDefault(); const text = $("words").value.trim(); $("words").value = ""; if (text) next("said", text); };
+window.addEventListener("pagehide", () => {  // the tab was closed in the middle of a call
+  if (calling) navigator.sendBeacon("/api/call/" + CALL.id, new Blob([JSON.stringify({ event: "hangup" })], { type: "application/json" }));
+});
+
+choose(lang);
+if (CALL.on) { show("ringing"); $("state").textContent = "Dellivery is calling you"; }
+else { show("over"); $("state").textContent = "There is no call for you right now"; }
+</script></body></html>"""
 
 
 def console_screen(st):
