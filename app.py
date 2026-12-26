@@ -836,6 +836,7 @@ def check_reader(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "
     with open(path, encoding="utf-8") as f:
         cases = [json.loads(line) for line in f]
     for case in cases:
+        _ai_rest_until.clear()               # one slow answer must not turn the AI off for the next messages of the check
         seen = read_message(case["text"], {"id": "reader-check", "lang": "en", "draft": {"asked": "day_slot"}}, ship)
         meaning = lambda x: {k for k in ("stop", "human", "promise", "return", "prepaid") if x.get(k)} | {to_date(x.get("day")), x.get("slot") or None} - {None}
         expected = meaning({**case, case.get("wants", "-"): True})
