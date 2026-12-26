@@ -1,6 +1,6 @@
 """
 A small copy of Dellivery's TMS for tests, on our own machine.
-It follows the TMS docs page and can misbehave on purpose:
+Its answers were compared with the practice TMS on 26 December. It can misbehave on purpose:
   fail_rate   answers 500 before doing anything
   lose_rate   does the write, then answers 500 (the "lost reply")
 Without an Idempotency-Key a repeated write is done twice, like the real one.
@@ -57,24 +57,25 @@ def shipment(awb: str):
 
 @server.get("/v1/pincodes/{pincode}")
 def pincode(pincode: str):
-    if len(pincode) != 6:
-        return error(400, "INVALID_PINCODE", "Pincode must be 6 digits")
-    return {"pincode": pincode, "serviceable": pincode not in state.not_served}
+    valid = len(pincode) == 6
+    return {"pincode": pincode, "valid": valid, "serviceable": valid and pincode not in state.not_served}
 
 
 @server.post("/v1/shipments/{awb}/{action}")
 async def write(awb: str, action: str, request: Request, idempotency_key: str = Header(default="")):
     if awb not in state.ndrs:
-        return error(404, "NOT_FOUND", "Unknown AWB")
+        return error(404, "NOT_FOUND", "No such shipment")
     if idempotency_key and idempotency_key in state.seen_keys:
         return state.seen_keys[idempotency_key]
     body = await request.json()
     if action == "reattempt":
         day = date.fromisoformat(body["date"])
-        if not state.today <= day <= state.today + timedelta(days=3) or day.weekday() == 6:
-            return error(422, "INVALID_DATE", "date must be today to 3 days ahead, not Sunday")
+        if day.weekday() == 6:
+            return error(422, "SUNDAY", "No deliveries on Sunday")
+        if not state.today <= day <= state.today + timedelta(days=3):
+            return error(422, "BAD_DATE", f"date must be between {state.today} and {state.today + timedelta(days=3)}")
     if action == "address" and body["pincode"] in state.not_served:
-        return error(422, "PINCODE_NOT_SERVICEABLE", "Pincode is not serviceable")
+        return error(422, "NOT_SERVICEABLE", "We do not deliver to this pincode")
     state.writes.append({"awb": awb, "action": action, **body})
     state.seen_keys[idempotency_key] = {"ok": True}
     return {"ok": True}

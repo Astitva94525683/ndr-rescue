@@ -209,13 +209,20 @@ def setup_logging():
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def phone_hash(phone):
-    """We only need to recognise a STOP number again, not to know it."""
-    return hashlib.sha256(re.sub(r"\D", "", str(phone))[-10:].encode()).hexdigest()
+def person_of(ship):
+    """
+    A code for one customer. We only need to recognise a STOP number again, not to know it.
+    Whose STOP counts for this parcel: this phone number at this company (one TMS key = one company).
+    FIX-11: every parcel made with POST /v1/sandbox/ndr carries the same made-up phone number. One STOP
+    in a test would silence all later tests, so for these parcels (NDRS...) STOP counts for the parcel.
+    """
+    made_up = ship["awb"] if (ship["ndr_id"] or "").startswith("NDRS") else ""
+    phone = re.sub(r"\D", "", str(ship["phone"]))[-10:]          # +91 98... and 098... are the same person
+    return hashlib.sha256(f"{ship['tenant_id']} {phone} {made_up}".encode()).hexdigest()
 
 
-def has_opted_out(phone):
-    return row("SELECT 1 FROM opt_outs WHERE phone_hash=?", phone_hash(phone)) is not None
+def has_opted_out(ship):
+    return row("SELECT 1 FROM opt_outs WHERE phone_hash=?", person_of(ship)) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -1446,7 +1453,7 @@ def customer_says(conversation_id, text, spoken_in=""):
         add_event(ship["awb"], "customer_replied")
         if conv["before"]:
             run("UPDATE visits SET answered=1 WHERE awb=?", ship["awb"])
-        if has_opted_out(ship["phone"]):
+        if has_opted_out(ship):
             return []                                  # Legal: after STOP we never answer again
         conv["waiting_since"], conv["reminded_at"] = stamp(), None
         if conv["human"]:
@@ -1931,7 +1938,7 @@ def after_refusal(conv, ship, action, reason):
 
 def stop_messages(conv, ship):
     """Legal rule: block the number here first, then tell the TMS. Say goodbye once."""
-    run("INSERT OR IGNORE INTO opt_outs VALUES (?,?)", phone_hash(ship["phone"]), stamp())
+    run("INSERT OR IGNORE INTO opt_outs VALUES (?,?)", person_of(ship), stamp())
     conv["stage"], conv["status"] = "stopped", "opted_out"
     add_event(ship["awb"], "opted_out", "customer said STOP")
     set_outcome(ship, "opt_out")
@@ -1984,7 +1991,7 @@ def start_chat(ship):
     conv = {"id": secrets.token_urlsafe(12), "awb": ship["awb"], "lang": allowed_language(ship["lang"] or "en", ship["brand"]),
             "stage": "collect", "draft": {"asked": "day_slot", "want": []}, "status": "open", "human": 0, "unclear": 0,
             "waiting_since": stamp(), "reminded_at": None}
-    if has_opted_out(ship["phone"]):
+    if has_opted_out(ship):
         conv["stage"], conv["status"] = "stopped", "opted_out"
     run("INSERT INTO conversations (id, awb, created_at) VALUES (?,?,?)", conv["id"], conv["awb"], stamp())
     if conv["stage"] == "stopped":
@@ -2019,7 +2026,7 @@ def send_reminders():
                   "((reminded_at IS NULL AND waiting_since<=?) OR reminded_at<=?)", limit, late):
         with chat_lock(r["id"]):
             conv, ship = load_chat(r["id"])
-            if conv["status"] != "open" or conv["human"] or has_opted_out(ship["phone"]):
+            if conv["status"] != "open" or conv["human"] or has_opted_out(ship):
                 continue
             if conv["reminded_at"] is None:
                 conv["reminded_at"] = stamp()
@@ -2046,7 +2053,7 @@ def desk_says(conversation_id, text):
     """A message typed by the desk. Returns an error text, or "" if it was sent."""
     with chat_lock(conversation_id):
         conv, ship = load_chat(conversation_id)
-        if has_opted_out(ship["phone"]):
+        if has_opted_out(ship):
             return "This customer said STOP. Legal: we can't message them again."
         if WORDS["promise"].search(text):
             return "Not sent: nobody can promise a refund, discount or free delivery. Please rewrite it."
@@ -2139,7 +2146,7 @@ def work_on_visit(awb, right_now=False):
         if visit["status"] != "planned" or conv["human"]:
             return
         left = (leaves_at(visit["day"], visit["slot"]) - now()).total_seconds() / 3600     # hours until the driver leaves
-        if has_opted_out(ship["phone"]) or conv["stage"] == "closed" or left <= 0:
+        if has_opted_out(ship) or conv["stage"] == "closed" or left <= 0:
             return driver_goes(conv, ship, "no more messages to this customer" if left > 0 else "it is time")
         step = visit["step"]
         while step + 1 < len(CONTACTS) and left <= CONTACTS[step + 1][1] and not right_now:
@@ -2195,7 +2202,7 @@ def move_visit(conv, ship, why):
 
 def driver_goes(conv, ship, why):
     run("UPDATE visits SET status='driver_goes' WHERE awb=?", ship["awb"])
-    if not has_opted_out(ship["phone"]) and conv["stage"] != "closed":
+    if not has_opted_out(ship) and conv["stage"] != "closed":
         say_before(conv, ship, "agent", "before_goes", "keep_cash")
     add_event(ship["awb"], "driver_goes", why)
 
@@ -2416,7 +2423,7 @@ def next_words(chat_id, event, text="", lang=""):
             conv, ship = load_chat(chat_id)
             lang = conv["lang"]
             conv["draft"].pop("silent", None)
-            if has_opted_out(ship["phone"]) or conv["human"] or conv["stage"] in ("closed", "done", "stopped") or conv["status"] == "with_team":
+            if has_opted_out(ship) or conv["human"] or conv["stage"] in ("closed", "done", "stopped") or conv["status"] == "with_team":
                 return {**end("", "finished"), "say": aloud(replies, conv, ship)}
             if conv["draft"].get("asked") in ("line1", "landmark", "pincode") or "address" in conv["draft"].get("want", []):
                 return end("call_use_chat", "a new address goes through the chat")
@@ -2490,7 +2497,7 @@ def visit_result(awb, delivered, reason="CUSTOMER_NOT_REACHABLE"):
         run("UPDATE visits SET status='delivered' WHERE awb=?", awb)
         add_event(awb, "delivered", "simulated")
         return ""
-    chat_id = "" if has_opted_out(ship["phone"]) else new_test_parcel(reason, ship["lang"], ship["name"])
+    chat_id = "" if has_opted_out(ship) else new_test_parcel(reason, ship["lang"], ship["name"])
     run("UPDATE visits SET status='failed' WHERE awb=?", awb)
     add_event(awb, "delivery_failed", f"simulated: {REASON[reason]}. " + ("The after-failure chat is open" if chat_id else "No chat, the customer said STOP"))
     return chat_id
@@ -2537,7 +2544,7 @@ def retry_writes():
             if status == "waiting":
                 return                     # the TMS is still down, try all of them later
             conv, ship = load_chat(w["conversation_id"])
-            if not conv or w["action"] == "opt_out" or has_opted_out(ship["phone"]):
+            if not conv or w["action"] == "opt_out" or has_opted_out(ship):
                 continue
             if status == "done":
                 lines = done_lines(w["action"], conv["draft"], conv["lang"], ship)
@@ -2570,7 +2577,7 @@ def register_webhook():
     if TMS_API_KEY and PUBLIC_URL and WEBHOOK_TOKEN:
         url = f"{PUBLIC_URL.rstrip('/')}/api/webhooks/tms/{WEBHOOK_TOKEN}"
         try:
-            tms_for(tenant_for(TMS_API_KEY)).call("POST", "/v1/webhooks", {"url": url}, idem_key=phone_hash(url))
+            tms_for(tenant_for(TMS_API_KEY)).call("POST", "/v1/webhooks", {"url": url}, idem_key=hashlib.sha256(url.encode()).hexdigest())
             log.info("webhook registered")
         except TMSError as e:
             log.warning("webhook not registered, the poll still works: %s", e)

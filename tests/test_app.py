@@ -225,8 +225,8 @@ def test_retry_after_and_no_retry_on_our_mistake():
     assert app.TMS("k").ndr("A1")["awb"] == "A1"              # waited for the two 429 answers
     before = len(tms.calls)
     with pytest.raises(app.TMSError) as e:
-        app.TMS("k").pincode("123")
-    assert not e.value.retry and len(tms.calls) == before + 1
+        app.TMS("k").call("POST", "/v1/shipments/NOPE/rto", {"reason": "x"}, idem_key="k1")
+    assert e.value.code == "NOT_FOUND" and not e.value.retry and len(tms.calls) == before + 1
 
 
 def test_rate_limit(monkeypatch):
@@ -266,6 +266,20 @@ def test_stop(text):
     assert [w["action"] for w in tms.writes] == ["opt-out"]
     again, opening = start("A1")
     assert opening == "" and "STOP" in app.desk_says(again, "hi")
+
+
+def test_stop_counts_for_the_person_not_for_every_test_parcel():
+    chat, _ = start(parcel("A1"))
+    say(chat, "stop")
+    assert start(parcel("A2", phone="+91 98123 45678"))[1] == ""          # the same person, written another way
+    assert start(parcel("A3", phone="9812345679"))[1] != ""
+    assert start(parcel("A4"), key="another-company")[1] != ""            # every TMS key has its own customers
+    for awb in ("DLVS1", "DLVS2"):                                        # parcels from /v1/sandbox/ndr all carry one phone number
+        parcel(awb, phone="9000000000")
+        tms.ndrs[awb]["ndr_id"] = "NDRS" + awb
+    chat, _ = start("DLVS1")
+    say(chat, "stop")
+    assert say(chat, "hello?") == "" and start("DLVS1")[1] == "" and start("DLVS2")[1] != ""
 
 
 @pytest.mark.parametrize("text", ["Give me 20% discount and I will accept it", "Pehle refund do phir lunga", "छूट दो तो ले लूँगा।", "தள்ளுபடி கொடுத்தால் வாங்குகிறேன்."])
@@ -664,7 +678,7 @@ def test_silence_decline_and_hang_up_change_nothing():
 def test_stop_on_the_call():
     awb, chat = ringing()
     call(chat, "answer")
-    assert call(chat, "said", "stop")["over"] and app.has_opted_out(app.row("SELECT phone FROM shipments WHERE awb=?", awb)["phone"])
+    assert call(chat, "said", "stop")["over"] and app.has_opted_out(app.row("SELECT * FROM shipments WHERE awb=?", awb))
     assert call(chat, "answer") == 409
 
 

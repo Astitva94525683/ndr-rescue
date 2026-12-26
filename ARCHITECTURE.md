@@ -106,7 +106,7 @@ sequenceDiagram
 
 **Alternatives:** Bolna can ring a real Indian phone and call our own functions, but its trial rings only verified numbers, and customers' numbers would go to a third party. That is the next step when Dellivery wants real calls. Twilio's trial can only start calls with its own templates.
 
-**Why it doesn't touch booked re-attempts:** the TMS docs have a call to book a re-attempt, but none to move or cancel one. A second booking would send the courier twice.
+**Why it doesn't touch booked re-attempts:** the TMS has a call to book a re-attempt, but none to move or cancel one. We tried a second booking on the practice TMS: it takes it and keeps both in the timeline. The docs don't say what the courier then does, and the client warned of penalties, so the desk moves a booked one.
 
 ## Data model
 
@@ -119,7 +119,7 @@ sequenceDiagram
 | `messages` | one chat bubble | from the customer, the agent, the desk or the call |
 | `events` | one line of a parcel's timeline | failed, contacted, replied, booked, handed over |
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
-| `opt_outs` | one number that said STOP | stored as a hash, checked before every message |
+| `opt_outs` | one person who said STOP | a hash of company and number, checked before every message. Parcels from `/v1/sandbox/ndr` all carry one number, so there it counts for the parcel (FIX-11) |
 | `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
 | `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue. Also each voice request of a call |
 
