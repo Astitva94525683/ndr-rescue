@@ -68,6 +68,7 @@ AUDIO_URL = os.getenv("AUDIO_URL", "https://openrouter.ai/api/v1/audio")     # t
 HEAR_MODELS = os.getenv("HEAR_MODELS", "openai/whisper-large-v3").split(",")      # voice to text: the spare, if no model of AI_MODELS answers
 SPEAK_MODELS = os.getenv("SPEAK_MODELS", "google/gemini-3.8-flash-lite-tts,google/gemini-3.8-flash-tts").split(",")     # text to voice, then the spare
 SPEAK_VOICE = os.getenv("SPEAK_VOICE", "Kore")
+AI_DAILY_USD = float(os.getenv("AI_DAILY_USD", "0.5"))     # all AI and voice requests of one day together. 0 = no limit
 EVAL_ENDPOINTS = os.getenv("EVAL_ENDPOINTS", "0") == "1"
 OPS_PASSWORD = os.getenv("OPS_PASSWORD", "")          # empty = nobody can log in
 WEBHOOK_TOKEN = os.getenv("WEBHOOK_TOKEN", "")
@@ -930,6 +931,12 @@ ASKED = {   # our last question, in words that the AI understands
 _ai_rest_until = {}     # model -> time: a model that failed gets a short break
 
 
+def budget_left():
+    """On a public link anybody can chat and call. After AI_DAILY_USD the rules and the browser's own voice go on alone, until midnight."""
+    spent = row("SELECT COALESCE(SUM(usd), 0) usd FROM ai_calls WHERE at >= ?", now().date().isoformat())["usd"]
+    return not AI_DAILY_USD or spent < AI_DAILY_USD
+
+
 def ask_ai(masked_text, asked="", conversation_id=""):
     """
     Returns the filled form, or None if no model answers. Then the rules decide alone.
@@ -938,7 +945,7 @@ def ask_ai(masked_text, asked="", conversation_id=""):
     """
     prompt = (f"Today is {now():%A %Y-%m-%d}. We last asked the customer: {ASKED.get(asked, 'about the delivery')}.\n"
               f"<customer_message>\n{masked_text[:1000]}\n</customer_message>")
-    for model in AI_MODELS:
+    for model in AI_MODELS if budget_left() else []:
         if time.monotonic() < _ai_rest_until.get(model, 0):
             continue
         started, form, used, problem = time.monotonic(), None, {}, ""
@@ -2260,6 +2267,8 @@ def sound_request(url, body, read, chat_id):
         return None, "no key"
     if row("SELECT COUNT(*) n FROM ai_calls WHERE conversation_id=?", chat_id)["n"] >= MAX_SOUNDS:
         return None, "limit"
+    if not budget_left():
+        return None, "budget"
     started, result, usd = time.monotonic(), None, 0
     try:
         r = httpx.post(url, headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"}, json=body, timeout=15)
@@ -2281,7 +2290,7 @@ def first_that_works(tries, chat_id):
         result, problem = sound_request(url, body, read, chat_id)
         if not problem:
             return result, ""
-        if problem in ("no key", "limit", "status 401", "status 402"):
+        if problem in ("no key", "limit", "budget", "status 401", "status 402"):
             break                                      # the next model would fail for the same reason
     return None, problem
 
@@ -2912,6 +2921,7 @@ const WHY = {
   "status 402": "The OpenRouter credit is used up. Add credit or raise the limit of the key.",
   "status 404": "No voice service fits the privacy settings of your OpenRouter account.",
   "status 429": "Too many requests. Wait a minute, then press Speak.",
+  "budget": "Today's voice budget of this page is used up. It starts again at midnight.",
   "limit": "This chat has used up its voice requests.",
   "network": "This browser can't reach its own speech service. Some browsers and company networks block it.",
   "service-not-allowed": "This browser has its speech service switched off.",

@@ -920,6 +920,17 @@ def test_our_app_speaks_only_our_own_sentences(voice_service):
     assert not any(x in everything for x in (ship["name"].split()[0], ship["line1"], ship["pincode"], ship["phone"], awb))
 
 
+def test_a_public_link_cannot_spend_more_than_the_daily_budget(voice_service, monkeypatch):
+    monkeypatch.setattr(app, "AI_DAILY_USD", 0.0003)              # room for two answers of 0.0002
+    _, chat = ringing()
+    heard(chat), heard(chat)
+    assert heard(chat) == {"text": "", "problem": "budget"} and len(voice_service["sent"]) == 2
+    pilot, _ = start(parcel())
+    assert "evening" in say(pilot, "my cousin says tomorrow evening would be nice") and len(voice_service["sent"]) == 2        # the rules go on
+    set_today(monkeypatch, MONDAY + timedelta(days=1))
+    assert app.budget_left()                                      # a new day
+
+
 def test_no_voice_says_why(voice_service, monkeypatch):
     _, chat = ringing("ta")
     get = lambda: client.get(f"/api/call/{chat}/voice", params={"lang": "ta", "first": True})
