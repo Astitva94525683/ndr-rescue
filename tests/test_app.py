@@ -241,6 +241,26 @@ def test_rate_limit(monkeypatch):
     assert all(sum(t <= x < t + 60 for x in times) <= 28 for t in times)
 
 
+def test_waiting_for_the_limit_is_not_a_failed_try(monkeypatch):
+    """FIX-12: our turn came only after 50 seconds, and then the TMS answered 500 once. We must still try again."""
+    parcel()
+    clock, client = [0.0], app.TMS("k")
+    queue, answers, real = [50, 0, 0], [500], client.http.request
+    monkeypatch.setattr(app.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(app.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(client.limiter, "wait", lambda: clock.__setitem__(0, clock[0] + (queue.pop(0) if queue else 0)))
+    monkeypatch.setattr(client.http, "request",
+                        lambda *a, **k: app.httpx.Response(answers.pop()) if answers else real(*a, **k))
+    assert client.ndr("A1")["awb"] == "A1" and clock[0] > 50 > app.TMS_WAIT_SECONDS
+
+    monkeypatch.setattr(client.http, "request", lambda *a, **k: app.httpx.Response(500))
+    monkeypatch.setattr(app, "RETRY_PAUSE", 0.4)
+    start = clock[0]
+    with pytest.raises(app.TMSError) as e:                    # a TMS that stays down still ends the wait
+        client.ndr("A1")
+    assert e.value.retry and clock[0] - start <= app.TMS_WAIT_SECONDS * 1.5
+
+
 def test_all_pages_are_read(monkeypatch):
     monkeypatch.setattr(app._stop, "wait", lambda s: None)
     for i in range(120):

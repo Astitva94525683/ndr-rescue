@@ -269,7 +269,9 @@ class TMS:
         give_up_at = time.monotonic() + (wait or TMS_WAIT_SECONDS)
         pause = RETRY_PAUSE
         while True:
+            in_queue = time.monotonic()
             self.limiter.wait()
+            give_up_at += time.monotonic() - in_queue   # FIX-12: waiting for our turn is not a failed try
             try:
                 r = self.http.request(method, path, json=body, headers=headers)
                 if r.status_code < 400:
