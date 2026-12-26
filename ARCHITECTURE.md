@@ -56,6 +56,7 @@ flowchart LR
 | `events` | one line of a parcel's timeline | failed, contacted, replied, booked, handed over |
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
 | `opt_outs` | one number that said STOP | stored as a hash, checked before every message |
+| `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
 | `ai_calls` | one AI call | tokens and price, for the cost per rescue |
 
 ## How a double booking is prevented
@@ -92,4 +93,4 @@ flowchart LR
 
 ## With more time
 
-Quiet hours at night, settings per brand, WhatsApp instead of the web chat, delivery results from the TMS to measure re-attempt success, a login per person for the desk.
+Quiet hours at night, WhatsApp instead of the web chat, delivery results from the TMS to measure re-attempt success, a login per person for the desk.

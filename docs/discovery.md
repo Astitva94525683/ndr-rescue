@@ -43,14 +43,13 @@ The console shows "rescued" (booked, address fixed or prepaid) from day one. **A
 
 ## In scope
 
-Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover.
+Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover, simple settings per brand.
 
 ## Not in scope for the pilot
 
 - **Phone calls and WhatsApp itself.** The chat is a web page. WhatsApp needs a business account and approved templates.
 - **Refunds, discounts, complaints about the product.** Nobody may promise them, so a person gets these chats.
 - **Moving a re-attempt that is already booked.** The desk does that, because a double booking gets the courier penalised.
-- **Settings per brand.** Useful, but the same rules hold for all ten brands today.
 
 ## Risks and what we do
 

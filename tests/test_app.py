@@ -324,6 +324,17 @@ def test_logs_are_masked(caplog):
     assert "9876501234" not in json.dumps(app.rows("SELECT * FROM events"))
 
 
+def test_brand_settings():
+    parcel()
+    app.db().execute("INSERT INTO brands VALUES ('Plum', 'formal', 'reattempt,rto', 'en,hi')")
+    chat, opening = start("A1")
+    assert opening.startswith("Dear Kavya")
+    assert "A person will reply" in say(chat, "Can I pay online instead?")      # this brand: prepaid only by a person
+    assert "Is this correct?" in say(chat, "நாளை மாலை வாருங்கள்")                 # no Tamil for this brand: English
+    say(chat, "yes")
+    assert [w["action"] for w in tms.writes] == ["reattempt"]
+
+
 # -- The AI reader ---------------------------------------------------------------
 
 def ai_answers(monkeypatch, **form):

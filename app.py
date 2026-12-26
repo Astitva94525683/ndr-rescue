@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS writes (        -- every change we send to the TMS
     status TEXT, tries INTEGER DEFAULT 0, error TEXT, created_at TEXT, done_at TEXT);
 CREATE TABLE IF NOT EXISTS opt_outs (      -- people who said STOP
     phone_hash TEXT PRIMARY KEY, at TEXT);
+CREATE TABLE IF NOT EXISTS brands (        -- what each brand allows (no row = everything)
+    brand TEXT PRIMARY KEY, tone TEXT, actions TEXT, languages TEXT);
 CREATE TABLE IF NOT EXISTS ai_calls (      -- what each AI call cost
     id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, model TEXT, ok INTEGER,
     tokens_in INTEGER, tokens_out INTEGER, usd REAL, ms INTEGER, at TEXT);
@@ -825,6 +827,11 @@ TEXT = {
     "hinglish": "Namaste {name}, main Dellivery ka automated assistant hoon. Baat aapke {brand} order ki hai ({item}, ₹{amount} cash on delivery).",
     "hi": "नमस्ते {name}, मैं Dellivery का ऑटोमेटेड असिस्टेंट हूँ। बात आपके {brand} ऑर्डर की है ({item}, ₹{amount} कैश ऑन डिलीवरी)।",
     "ta": "வணக்கம் {name}, நான் Dellivery-யின் தானியங்கி உதவியாளர். உங்கள் {brand} ஆர்டர் பற்றி ({item}, ₹{amount} கேஷ் ஆன் டெலிவரி)."},
+"hello_formal": {
+    "en": "Dear {name}, this is the automated assistant of Dellivery, writing about your {brand} order ({item}, ₹{amount} cash on delivery).",
+    "hinglish": "Aadarniya {name} ji, yeh Dellivery ka automated assistant hai, aapke {brand} order ke baare mein ({item}, ₹{amount} cash on delivery).",
+    "hi": "आदरणीय {name} जी, यह Dellivery का ऑटोमेटेड असिस्टेंट है, आपके {brand} ऑर्डर के बारे में ({item}, ₹{amount} कैश ऑन डिलीवरी)।",
+    "ta": "மதிப்பிற்குரிய {name}, இது Dellivery-யின் தானியங்கி உதவியாளர், உங்கள் {brand} ஆர்டர் பற்றி ({item}, ₹{amount} கேஷ் ஆன் டெலிவரி)."},
 "why_CUSTOMER_NOT_REACHABLE": {
     "en": "Our courier came to deliver it but could not reach you.",
     "hinglish": "Hamara courier delivery ke liye aaya tha, par aapse baat nahi ho paayi.",
@@ -1076,6 +1083,20 @@ def t(key, lang, ship, **extra):
 # conv["stage"]:  collect -> confirm -> done     (or: closed, stopped)
 
 ORDER = ["address", "prepaid", "reattempt", "rto"]     # writes go to the TMS in this order
+
+
+def brand_rules(brand):
+    """Tone, allowed actions and languages of one brand. The desk edits them in the console."""
+    r = row("SELECT * FROM brands WHERE brand=?", brand) or {"tone": "friendly", "actions": ",".join(ORDER), "languages": "en,hi,hinglish,ta"}
+    return {"tone": r["tone"], "actions": r["actions"].split(","), "languages": r["languages"].split(",")}
+
+
+def allowed_language(lang, brand):
+    """The customer's language, if the brand supports it. Otherwise the brand's first language."""
+    languages = brand_rules(brand)["languages"]
+    return lang if lang in languages else "hi" if lang == "hinglish" and "hi" in languages else languages[0]
+
+
 CHAT_LOCKS, _locks_lock = {}, threading.Lock()
 
 
@@ -1116,7 +1137,7 @@ def customer_says(conversation_id, text):
             save_chat(conv)
             return []                                  # a person of the desk is on this chat
         seen = read_message(text, conv, ship)
-        conv["lang"] = seen["language"]
+        conv["lang"] = allowed_language(seen["language"], ship["brand"])
         replies = [r for r in decide(conv, ship, seen) if r]
         save_chat(conv)
         reply = "\n".join(replies)
@@ -1146,6 +1167,10 @@ def decide(conv, ship, seen):
     first = [say("no_promise_short")] if seen["promise"] else []
     update_draft(conv, ship, seen)
     wants_something = bool(d.get("want"))
+    not_allowed = [a for a in d.get("want", []) if a not in brand_rules(ship["brand"])["actions"]]
+    if not_allowed:                                    # this brand wants a person to decide
+        d["want"] = []
+        return first + hand_to_team(conv, ship, f"{ship['brand']} does not allow the agent to do: {', '.join(not_allowed)}")
     if changed or (wants_something and conv["stage"] == "collect" and is_useful(seen)):
         conv["unclear"], conv["status"] = 0, "open"
         return first + next_step(conv, ship)
@@ -1554,7 +1579,8 @@ def save_shipment(n, tenant_id):
 
 def start_chat(ship):
     """Open a chat with the right first message for this failure. Returns (id, messages)."""
-    conv = {"id": secrets.token_urlsafe(12), "awb": ship["awb"], "lang": ship["lang"] if ship["lang"] in ("en", "hi", "ta") else "en",
+    rules = brand_rules(ship["brand"])
+    conv = {"id": secrets.token_urlsafe(12), "awb": ship["awb"], "lang": allowed_language(ship["lang"] or "en", ship["brand"]),
             "stage": "collect", "draft": {"asked": "day_slot", "want": []}, "status": "open", "human": 0, "unclear": 0,
             "waiting_since": stamp(), "reminded_at": None}
     if has_opted_out(ship["phone"]):
@@ -1565,6 +1591,8 @@ def start_chat(ship):
         add_event(ship["awb"], "not_contacted", "this number opted out")
         return conv["id"], []
     question = {"ADDRESS_ISSUE": "ask_line1", "CUSTOMER_REFUSED": "ask_still_want", "COD_NOT_READY": "ask_cod"}.get(ship["reason"], "ask_day_slot")
+    if question == "ask_cod" and "prepaid" not in rules["actions"]:
+        question = "ask_day_slot"                     # don't offer what the brand doesn't allow
     if question == "ask_line1":                       # the courier's remark says which part is wrong
         remark = (ship["remark"] or "").lower()
         question = "ask_fix_pincode" if "pincode" in remark else "ask_fix_landmark" if "landmark" in remark else question
@@ -1574,7 +1602,7 @@ def start_chat(ship):
     if booked:                                        # a second chat must not book a second time
         body = json.loads(booked["body"])
         conv["draft"].update(done=["reattempt"], booked={"day": body["date"], "slot": body["slot"]})
-    keys = ["hello", f"why_{ship['reason']}" if f"why_{ship['reason']}" in TEXT else "faq_status", question]
+    keys = ["hello_formal" if rules["tone"] == "formal" else "hello", f"why_{ship['reason']}" if f"why_{ship['reason']}" in TEXT else "faq_status", question]
     text = "\n".join([t(k, conv["lang"], ship) for k in keys] + ([] if ship["lang"] else [t("languages", "en", ship)]) + [t("stop_line", conv["lang"], ship)])
     save_chat(conv)
     add_message(conv, "agent", text)
@@ -1932,7 +1960,7 @@ def console_screen(st):
         cell.metric(label, value)
     st.caption("Rescued = contacted parcels with a booked delivery, a fixed address or a switch to prepaid. Numbers follow the filters.")
 
-    live_tab, reason_tab, write_tab = st.tabs(["Live list", "Results by reason", "TMS writes"])
+    live_tab, reason_tab, write_tab, brand_tab = st.tabs(["Live list", "Results by reason", "TMS writes", "Brand settings"])
     with live_tab:
         left, right = st.columns([3, 2])
         with left:
@@ -1958,6 +1986,25 @@ def console_screen(st):
     with write_tab:
         st.caption("Every change sent to the TMS, once per key. \"waiting\" = the TMS was down, the app keeps trying with the same key.")
         st.dataframe(rows("SELECT created_at, awb, action, status, tries, error, idem_key FROM writes ORDER BY created_at DESC LIMIT 200"), hide_index=True)
+    with brand_tab:
+        brand_settings(st, sorted({s["brand"] for s in everything if s["brand"]}))
+
+
+def brand_settings(st, brands):
+    brand = st.selectbox("Brand settings for", brands)
+    if not brand:
+        return
+    now_set = brand_rules(brand)
+    with st.form("brand"):
+        tone = st.radio("Greeting", ["friendly", "formal"], index=["friendly", "formal"].index(now_set["tone"]), horizontal=True)
+        actions = st.multiselect("The agent may do this by itself (the rest goes to the desk)", ORDER, now_set["actions"], format_func=OUTCOME.get)
+        languages = st.multiselect("Languages, the first one is the fallback", ["en", "hi", "hinglish", "ta"], now_set["languages"], format_func=LANGUAGE.get)
+        if st.form_submit_button("Save"):
+            if actions and languages:
+                run("INSERT OR REPLACE INTO brands VALUES (?,?,?,?)", brand, tone, ",".join(actions), ",".join(languages))
+                st.success(f"Saved. The next message of every {brand} chat follows these settings.")
+            else:
+                st.error("Please keep at least one action and one language.")
 
 
 def parcel_panel(st, awb):

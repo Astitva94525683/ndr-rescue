@@ -61,14 +61,14 @@ The second call answers only when the write to the TMS is finished.
 | M5 | Ops console: live list, filters, chat view, takeover, metrics | done |
 | M6 | Safety: masking, no promises, STOP | done |
 | G1 | Test harness on the 300 sample chats, AI cost per rescued parcel | done, results below |
-| G2 | Settings per brand | not built |
+| G2 | Settings per brand: greeting, allowed actions, languages | done, in the console |
 | Bonus | Pincode check, replies in Hindi and Tamil script | done |
 | Bonus | Voice call when there is no reply | not built |
 
 ## Tests
 
 ```bash
-pytest -q                                                       # 53 tests, no internet needed
+pytest -q                                                       # 54 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with Gemini
 ```
