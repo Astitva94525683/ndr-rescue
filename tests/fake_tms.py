@@ -1,0 +1,80 @@
+"""
+A small copy of Dellivery's TMS for tests, on our own machine.
+It follows the TMS docs page and can misbehave on purpose:
+  fail_rate   answers 500 before doing anything
+  lose_rate   does the write, then answers 500 (the "lost reply")
+Without an Idempotency-Key a repeated write is done twice, like the real one.
+"""
+import random
+from datetime import date, timedelta
+
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
+
+server = FastAPI()
+
+
+class State:
+    def reset(self, fail_rate=0.0, lose_rate=0.0, seed=1):
+        self.ndrs, self.writes, self.seen_keys, self.calls = {}, [], {}, []
+        self.fail_rate, self.lose_rate, self.random = fail_rate, lose_rate, random.Random(seed)
+        self.today, self.not_served, self.limit_hits = date.today(), {"999999"}, 0
+
+
+state = State()
+state.reset()
+
+
+def error(status, code, message, headers=None):
+    return JSONResponse({"error": {"code": code, "message": message}}, status, headers)
+
+
+@server.middleware("http")
+async def misbehave(request: Request, call_next):
+    state.calls.append((request.method, request.url.path))
+    if state.limit_hits > 0:
+        state.limit_hits -= 1
+        return error(429, "RATE_LIMITED", "Too many requests", {"Retry-After": "0"})
+    if state.random.random() < state.fail_rate:
+        return error(500, "INTERNAL", "Unexpected error")
+    answer = await call_next(request)
+    if request.method == "POST" and answer.status_code < 400 and state.random.random() < state.lose_rate:
+        return error(500, "INTERNAL", "Unexpected error")
+    return answer
+
+
+@server.get("/v1/ndr")
+def ndr(awb: str = "", page: int = 1, per_page: int = 50, status: str = "open"):
+    found = [n for n in state.ndrs.values() if not awb or n["awb"] == awb]
+    part = found[(page - 1) * per_page: page * per_page]
+    return {"data": part, "page": page, "next_page": page + 1 if page * per_page < len(found) else None}
+
+
+@server.get("/v1/shipments/{awb}")
+def shipment(awb: str):
+    return {"awb": awb, "timeline": [w for w in state.writes if w["awb"] == awb]}
+
+
+@server.get("/v1/pincodes/{pincode}")
+def pincode(pincode: str):
+    if len(pincode) != 6:
+        return error(400, "INVALID_PINCODE", "Pincode must be 6 digits")
+    return {"pincode": pincode, "serviceable": pincode not in state.not_served}
+
+
+@server.post("/v1/shipments/{awb}/{action}")
+async def write(awb: str, action: str, request: Request, idempotency_key: str = Header(default="")):
+    if awb not in state.ndrs:
+        return error(404, "NOT_FOUND", "Unknown AWB")
+    if idempotency_key and idempotency_key in state.seen_keys:
+        return state.seen_keys[idempotency_key]
+    body = await request.json()
+    if action == "reattempt":
+        day = date.fromisoformat(body["date"])
+        if not state.today <= day <= state.today + timedelta(days=3) or day.weekday() == 6:
+            return error(422, "INVALID_DATE", "date must be today to 3 days ahead, not Sunday")
+    if action == "address" and body["pincode"] in state.not_served:
+        return error(422, "PINCODE_NOT_SERVICEABLE", "Pincode is not serviceable")
+    state.writes.append({"awb": awb, "action": action, **body})
+    state.seen_keys[idempotency_key] = {"ok": True}
+    return {"ok": True}
