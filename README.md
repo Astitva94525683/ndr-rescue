@@ -115,7 +115,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 261 tests, no internet needed
+pytest -q                                                       # 262 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -123,13 +123,15 @@ TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 o
 
 The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail and lose replies on purpose. `eval_real.py` makes a fresh test parcel for every chat and then asks the practice TMS what it has saved. The sample chats belong to the pilot pack and are not in this repo: put the file in `data/`.
 
-| Measured on 26 Dec 2026 | Rules only |
+| Measured on 27 Dec 2026 | Rules only |
 |---|---|
-| 300 sample chats on our copy of the TMS, with a Monday clock: right action, day, slot and address | 300 of 300 |
-| 300 sample chats on the real practice TMS (`eval_real.py`, Saturday 26 Dec) | 300 of 300 |
+| 300 sample chats on our copy of the TMS, once for each day of the week: right action, day, slot and address | 300 of 300, seven times |
+| 300 sample chats on the real practice TMS (`eval_real.py`, Sunday 27 Dec) | 300 of 300 |
 | 44 harder messages written during the build (`data/hard_messages.jsonl`) | 28 of 44 |
 
-On the practice TMS we sent 1,176 requests and 44 of them were answered with a 500. Each was tried again with the same key, and no change was written twice. In 47 of these chats the customer asked for "tomorrow", and that was a Sunday: there the right result is a polite no and nothing written.
+On the practice TMS we sent 1,213 requests and 34 of them were answered with a 500. Each was tried again with the same key, and no change was written twice. On a Friday or Saturday about 50 of the 300 chats ask for a day that is a Sunday. There the right result is: say so, offer the closest day, and book that one after the "yes".
+
+One test plays random customers against a TMS that fails: random words, a random clock. Whatever they write, there must be no crash, no Sunday, no second booking, no message after STOP and no slot over its limit. Before the last version this found five mistakes.
 
 The third row can be repeated in the ops console, tab "AI check", with the AI switched on.
 

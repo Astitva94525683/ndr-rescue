@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import wave
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 os.environ.update(TMS_BASE_URL="http://127.0.0.1:8902", TMS_API_KEY="test-key", EVAL_ENDPOINTS="1", OPS_PASSWORD="pw",
                   WEBHOOK_TOKEN="hook", OPENROUTER_API_KEY="", DB_PATH="unset", PUBLIC_URL="")
@@ -1375,6 +1375,22 @@ def test_a_customer_cannot_put_code_on_the_screen():
     page.run()
     shown = "".join(x.proto.body for x in page.get("html"))
     assert "&lt;img src=x" in shown and "<img" not in shown and "<a href" not in shown
+
+
+def test_the_desk_books_another_day_over_a_kept_slot(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
+    page.text_input[0].set_value("pw")
+    page.button[-1].click().run()
+    assert "Saturday 2 Jan, evening is kept. The agent books it on Wednesday 30 Dec" in "".join(x.proto.body for x in page.get("html"))
+    next(s for s in page.selectbox if s.label == "Day").set_value(date(2026, 12, 29))
+    next(b for b in page.button if b.label == "Save to the TMS").click().run()
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    app.book_kept_slots()
+    assert not page.exception and [w["date"] for w in tms.writes] == ["2026-12-29"] and "Tuesday 29 Dec" in ak(chat, "when will it come?")
 
 
 def test_the_desk_keeps_its_parcel_when_the_list_changes():
