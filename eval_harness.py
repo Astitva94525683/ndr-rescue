@@ -40,7 +40,7 @@ def play(case, number, today=MONDAY):
         "customer": {"name": "Test Customer", "phone": f"98{number:08d}", "preferred_language": language if number % 3 else None},
         "address": {"line1": "12, Old Street", "city": case["city"], "pincode": "560001"}, "items": [{"name": "Kurta"}]}
     tenant = app.tenant_for("eval-key")
-    chat_id, messages = app.start_chat(app.save_shipment(app.tms_for(tenant).ndr(awb), tenant))
+    chat_id, messages = app.start_chat(app.save_shipment(app.tms_for(tenant).ndr(awb), tenant), test=True)
     talk = [("agent", m) for m in messages]
     for turn in case["customer_turns"]:
         talk.append(("customer", turn))

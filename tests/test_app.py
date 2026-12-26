@@ -142,8 +142,8 @@ def test_sunday_and_far_days_are_not_booked(monkeypatch):
     set_today(monkeypatch, SATURDAY)
     chat, _ = start(parcel())
     assert "Sundays" in say(chat, "tomorrow morning please")
-    assert "3 days" in say(chat, "next week then, morning")
-    assert "Monday 28 Dec" in say(chat, "ok monday")
+    assert "7 days ahead" in say(chat, "then next month, morning")
+    assert "Monday 28 Dec" in say(chat, "ok monday") and not tms.writes
     say(chat, "yes")
     assert tms.writes[0]["date"] == "2026-12-28" and tms.writes[0]["slot"] == "morning"
 
@@ -460,14 +460,14 @@ def test_yes_ends_the_reminders(monkeypatch):
     assert plan(awb) == ("2026-12-30", "morning", "confirmed") and len(senders(awb)) == before
 
 
-def test_customer_chooses_another_time_and_a_full_one_is_refused(monkeypatch):
+def test_customer_chooses_another_time_and_a_full_one_gets_the_closest(monkeypatch):
     monkeypatch.setattr(app, "SLOT_LIMIT", 1)
     visit("2026-12-31", "evening")
     awb = visit("2026-12-29")
     app.work_on_visits()
     chat = app.visit_of(awb)["conversation_id"]
-    assert "already full" in app.customer_says(chat, "no, Thursday evening please")[0]
-    assert "Thursday 31 Dec, afternoon" in app.customer_says(chat, "afternoon")[0]
+    reply = app.customer_says(chat, "no, Thursday evening please")[0]
+    assert "already full" in reply and "Thursday 31 Dec, afternoon" in reply
     app.customer_says(chat, "yes")
     assert plan(awb) == ("2026-12-31", "afternoon", "confirmed")
 
@@ -545,6 +545,28 @@ def test_ai_reads_what_the_rules_cannot(monkeypatch):
     ai_answers(monkeypatch, wants=["delivery"], day="tomorrow", slot="evening")
     chat, _ = start(parcel())
     assert "Tuesday 29 Dec, evening" in say(chat, "hey sorry was in a meeting, can u send it 2mrw after 5?")
+
+
+def test_ai_gets_a_calendar_and_not_only_todays_date(monkeypatch):
+    """FIX-14: "till Monday, the day after that" was read as Wednesday."""
+    asked = []
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "ai-key")
+    monkeypatch.setattr(app.httpx, "post", lambda url, json, **kw: asked.append(json) or FakeAnswer(500, {}))
+    chat, _ = start(parcel())
+    say(chat, "I am at a wedding till Tuesday night, the day after that around lunch time works")
+    prompt = asked[0]["messages"][1]["content"]
+    for day in ("Monday 2026-12-28 (today)", "Tuesday 2026-12-29 (tomorrow)", "Wednesday 2026-12-30 (day after tomorrow)", "Monday 2027-01-11"):
+        assert day in prompt
+
+
+def test_ai_answer_for_two_days_and_for_whenever(monkeypatch):
+    set_today(monkeypatch, datetime(2026, 12, 27, 10, 0, tzinfo=app.IST))
+    ai_answers(monkeypatch, wants=["delivery"], day="2027-01-03", slot="none")          # a Sunday, but Saturday suits them too
+    assert "Saturday 2 Jan" in say(start(parcel("A1"))[0], "honestly either saturday or sunday is what I would prefer")
+    ai_answers(monkeypatch, wants=["delivery"], day="any", slot="any")
+    assert "Monday 28 Dec, morning" in say(start(parcel("A2"))[0], "doesn't matter to me tbh, you decide")
+    ai_answers(monkeypatch, asks="discount_or_refund", day="any")
+    assert "can't promise" in say(start(parcel("A3"))[0], "I want my money back as soon as possible pls")
 
 
 def test_ai_cannot_write_to_the_tms(monkeypatch):
@@ -661,7 +683,7 @@ def test_call_offers_only_days_with_room(monkeypatch):
     awb, chat = ringing()
     call(chat, "answer")
     say_ = call(chat, "said", "Wednesday evening")["say"]
-    assert "already full" in say_ and "Tuesday 29, Thursday 31" in say_ and "Wednesday" not in say_
+    assert "already full" in say_ and "Thursday 31 December, evening" in say_ and "Wednesday" not in say_
 
 
 def test_no_day_with_room_goes_to_the_team(monkeypatch):
@@ -717,6 +739,263 @@ def test_a_refused_day_is_not_a_wish(text, day, no):
     assert (seen["day"], seen["no"], seen["return"]) == (day, no, False)
 
 
+# -- FIX-14: a day that the TMS doesn't take yet, and the closest free slot ----------------------
+
+SUNDAY = datetime(2026, 12, 27, 10, 0, tzinfo=app.IST)
+
+
+def pilot(awb="A1", **more):
+    """A chat of the pilot list. The chats of start() are AccioJob's automated tests."""
+    n = tms.ndrs[parcel(awb, **more)]
+    chat, _ = app.start_chat(app.save_shipment(n, app.tenant_for("test-key")))
+    return chat
+
+
+def ak(chat, *texts):
+    for text in texts:
+        reply = " ".join(app.customer_says(chat, text))
+    return reply
+
+
+def last_words(chat):
+    return app.row("SELECT text FROM messages WHERE conversation_id=? ORDER BY id DESC", chat)["text"]
+
+
+def kinds(awb="A1"):
+    return [e["kind"] for e in app.rows("SELECT kind FROM events WHERE awb=? ORDER BY id", awb)]
+
+
+@pytest.mark.parametrize("lang, words, evening, yes, day, kept, not_yet, booked", [
+    ("en", "I am out for Monday, Tuesday, and Wednesday (3 days). I am coming on Friday so Saturday or Sunday will be best for me", "evening", "yes", "Saturday 2 Jan", "is kept for you", "not booked yet", "is now booked"),
+    ("hi", "main bahar hoon, shanivaar ya ravivaar ko laana", "shaam", "haan", "Shanivaar 2 Jan", "aapke liye rakha hai", "Abhi book nahi hua", "ab book ho gayi"),
+    ("hi", "शनिवार या रविवार को", "शाम", "हाँ", "शनिवार 2 जनवरी", "आपके लिए रखा है", "अभी बुक नहीं हुआ", "अब बुक हो गई"),
+    ("ta", "சனி அல்லது ஞாயிறு", "மாலை", "ஆம்", "சனி 2 ஜனவரி", "வைக்கப்பட்டுள்ளது", "இன்னும் பதிவாகவில்லை", "இப்போது பதிவாகிவிட்டது")])
+def test_ak_saturday_or_sunday(monkeypatch, lang, words, evening, yes, day, kept, not_yet, booked):
+    """Ak's own chat of December 27, which got the same refusal twice."""
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot(lang=lang)
+    assert day in ak(chat, words)                                # agrees at once and asks only for the time of day
+    assert day in ak(chat, evening)
+    reply = ak(chat, yes)
+    assert day in reply and kept in reply and not_yet in reply and not tms.writes
+    conv, ship = app.load_chat(chat)
+    assert conv["status"] == "kept" and ship["outcome"] is None and "slot_kept" in kinds()
+    for time_, writes in ((SUNDAY.replace(day=29, hour=20), 0), (SUNDAY.replace(day=30, hour=0), 0), (SUNDAY.replace(day=30, hour=9), 1), (SUNDAY.replace(day=30, hour=10), 1)):
+        set_today(monkeypatch, time_)
+        app.book_kept_slots()
+        assert len(tms.writes) == writes                         # not a day early, not at midnight, and only once
+    assert tms.writes[0]["date"] == "2027-01-02" and tms.writes[0]["slot"] == "evening"
+    assert booked in last_words(chat) and app.load_chat(chat)[0]["status"] == "resolved" and app.load_chat(chat)[1]["outcome"] == "reattempt"
+
+
+def test_whenever_it_is_free_gets_the_first_slot(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    for n, day in enumerate(("today at 2 pm", "today evening")):
+        assert "booked" in ak(pilot(f"B{n}", phone=f"987650000{n}"), day, "yes")
+    set_today(monkeypatch, MONDAY.replace(hour=11))              # the morning is over, the other two are full
+    for words in ("whenever it's free", "koi bhi din", "as soon as possible", "किसी भी दिन", "எந்த நாளும்"):
+        app.run("DELETE FROM conversations WHERE awb='A1'")
+        assert re.search("Tuesday 29 Dec, morning|Mangalvaar 29 Dec, subah|मंगलवार 29 दिसंबर, सुबह|செவ்வாய் 29 டிசம்பர், காலை", ak(pilot(), words)), words
+
+
+def test_a_full_day_gets_the_closest_slot(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    set_today(monkeypatch, SUNDAY)
+    assert "kept" in ak(pilot("B1", phone="9876500001"), "saturday evening", "yes")          # far: kept slots count
+    assert "booked" in ak(pilot("B2", phone="9876500002"), "tuesday evening", "yes")         # near: bookings count
+    assert "Saturday 2 Jan, afternoon" in ak(pilot("B3", phone="9876500003"), "saturday evening")
+    assert "Tuesday 29 Dec, afternoon" in ak(pilot("B4", phone="9876500004"), "tuesday evening")
+    app.run("UPDATE shipments SET city='Pune' WHERE awb='B1'")
+    assert "Saturday 2 Jan, evening" in ak(pilot("B5", phone="9876500005"), "saturday evening")       # another city has its own drivers
+
+
+def test_the_last_place_is_given_once(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    set_today(monkeypatch, SUNDAY)
+    chats = [pilot(f"B{n}", phone=f"987650000{n}") for n in range(4)]
+    for chat, day in zip(chats, ("saturday evening", "saturday evening", "tuesday evening", "tuesday evening")):
+        assert "evening" in ak(chat, day)                        # all four were asked "is this correct?" before anybody said yes
+    replies = [ak(chat, "yes") for chat in chats]
+    assert "is kept" in replies[0] and "already full" in replies[1] and "is booked" in replies[2] and "already full" in replies[3]
+
+
+def test_accio_job_test_chats_are_not_limited_where_the_tms_decides(monkeypatch):
+    """300 automated chats want the same three days. Our own limit must not turn them away, and they must not fill it."""
+    monkeypatch.setattr(app, "SLOT_LIMIT", 2)
+    for n in range(5):
+        chat, _ = start(parcel(f"T{n}", phone=f"987650000{n}"))
+        assert "booked" in say(chat, "tomorrow evening", "yes")
+    assert "Tuesday 29 Dec, evening" in ak(pilot(), "tomorrow evening") and "booked" in ak(app.row("SELECT id FROM conversations WHERE awb='A1'")["id"], "yes")
+    assert "keep this slot" in say(start(parcel("T9", phone="9876500009"))[0], "saturday evening")
+
+
+def test_sunday_offers_the_closest_day_and_never_repeats_the_no(monkeypatch):
+    set_today(monkeypatch, SUNDAY.replace(day=29))               # a Tuesday, so Sunday is 5 days away
+    chat = pilot()
+    first = ak(chat, "sunday")
+    assert "Sundays" in first and "Saturday 2 Jan" in first
+    second = ak(chat, "no, only sunday")
+    assert "Sat 2" in second and "Mon 4" in second and "We don't deliver" not in second
+    assert "our team" in ak(chat, "I said Sunday!") and not tms.writes and not app.rows("SELECT * FROM kept_slots")
+    assert app.load_chat(chat)[0]["status"] == "with_team"
+
+
+def test_too_far_offers_the_last_day_then_a_person(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    first = ak(chat, "15 january evening")
+    assert "up to 7 days" in first and "Saturday 2 Jan, evening" in first
+    assert "our team" in ak(chat, "no I need 15 january") and "handed_to_team" in kinds()
+    assert "Thank you" in ak(chat, "ok")
+    assert "is kept" in ak(chat, "ok saturday evening then", "yes")
+
+
+@pytest.mark.parametrize("words, day", [("next week friday", "2027-01-08"), ("next week", "2027-01-04"), ("after 5 days", "2027-01-04"), ("ek hafte baad", "2027-01-06"),
+                                        ("5 din baad", "2027-01-04"), ("5 நாட்கள் கழித்து", "2027-01-04"), ("this weekend", "2027-01-03"), ("on 3 or 4 jan", "2027-01-04")])
+def test_words_for_further_days(monkeypatch, words, day):
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    assert app.to_date(app.read_rules(words)["day"]).isoformat() == day
+
+
+def test_a_kept_slot_can_be_changed_and_returned(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    assert "is kept" in ak(chat, "when will it come?") and "Thank you" in ak(chat, "ok thanks")
+    assert "is kept" in ak(chat, "friday morning", "yes") and app.kept_slot("A1")["day"] == "2027-01-01"
+    ak(chat, "tuesday morning")
+    assert app.kept_slot("A1")["day"] == "2027-01-01" and not tms.writes                    # no "yes", no change
+    assert "booked" in ak(chat, "yes") and app.kept_slot("A1") is None
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    app.book_kept_slots()
+    assert [w["date"] for w in tms.writes] == ["2026-12-29"]
+    other = pilot("A2", phone="9876500002")
+    ak(other, "saturday evening", "yes", "I don't want it, return it", "yes")
+    assert app.kept_slot("A2") is None and tms.writes[-1]["action"] == "rto"
+
+
+def test_stop_releases_the_kept_slot(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    assert "no longer kept" in ak(chat, "STOP")
+    count = len(app.rows("SELECT * FROM messages"))
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    app.book_kept_slots()
+    assert [w["action"] for w in tms.writes] == ["opt-out"] and len(app.rows("SELECT * FROM messages")) == count
+
+
+def test_a_person_has_the_chat_when_the_slot_opens(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    app.take_over(chat)
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    for _ in range(3):
+        app.book_kept_slots()
+    assert not tms.writes and kinds().count("handed_to_team") == 1                           # told once, nothing done behind their back
+    app.take_over(chat, human=False)
+    app.book_kept_slots()
+    assert len(tms.writes) == 1 and "is now booked" in last_words(chat)
+
+
+def test_kept_slot_and_the_tms_is_down(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    monkeypatch.setattr(app, "TMS_WAIT_SECONDS", 0.05)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    before = last_words(chat)
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    tms.fail_rate = 1.0
+    app.book_kept_slots()
+    app.retry_writes()
+    assert app.load_chat(chat)[0]["status"] == "saving" and last_words(chat) == before       # we don't say "booked" before it is true
+    set_today(monkeypatch, SUNDAY.replace(day=31, hour=11))
+    app.book_kept_slots(), app.book_kept_slots()
+    assert app.load_chat(chat)[0]["status"] == "with_team" and kinds().count("handed_to_team") == 1
+    tms.fail_rate = 0
+    app.retry_writes(), app.retry_writes()
+    assert len(tms.writes) == 1 and "is now booked" in last_words(chat) and app.load_chat(chat)[0]["status"] == "resolved"
+
+
+def test_kept_slot_and_a_lost_answer(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    tms.lose_rate = 0.7                                          # the TMS books it and then answers 500
+    for _ in range(5):
+        app.book_kept_slots(), app.retry_writes()
+    tms.lose_rate = 0
+    app.retry_writes()
+    assert len(tms.writes) == 1 and sum("is now booked" in m["text"] for m in app.rows("SELECT text FROM messages")) == 1
+
+
+@pytest.mark.parametrize("why", ["refused", "missed"])
+def test_kept_slot_that_fails_goes_to_a_person(monkeypatch, why):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    set_today(monkeypatch, SUNDAY.replace(day=30) if why == "refused" else SUNDAY + timedelta(days=8))
+    if why == "refused":
+        tms.today = SUNDAY.date()                                # the TMS doesn't open the day
+    app.book_kept_slots(), app.book_kept_slots()
+    assert "I'm sorry" in last_words(chat) and "our team" in last_words(chat) and app.load_chat(chat)[0]["status"] == "with_team"
+    assert not tms.writes and len([m for m in app.rows("SELECT text FROM messages") if "I'm sorry" in m["text"]]) == 1
+
+
+def test_the_worker_waits_while_the_customer_is_choosing(monkeypatch):
+    set_today(monkeypatch, SUNDAY)
+    chat = pilot()
+    ak(chat, "saturday evening", "yes")
+    set_today(monkeypatch, SUNDAY.replace(day=30))
+    ak(chat, "thursday morning")                                 # read back, no "yes" yet
+    app.book_kept_slots()
+    assert not tms.writes
+    ak(chat, "yes")
+    app.book_kept_slots()
+    assert [w["date"] for w in tms.writes] == ["2026-12-31"]
+
+
+def test_planned_delivery_moves_to_a_far_day_and_we_ask_again(monkeypatch):
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert "Saturday 2 January is possible" in call(chat, "said", "Saturday")["say"]
+    call(chat, "said", "evening")
+    answer = call(chat, "said", "yes")
+    assert answer["over"] and "once more the day before" in answer["say"] and plan(awb) == ("2027-01-02", "evening", "planned")
+    set_today(monkeypatch, datetime(2027, 1, 1, 19, 0, tzinfo=app.IST))
+    app.work_on_visits()
+    assert "Will you be there" in last_words(chat)
+    app.customer_says(chat, "yes")
+    assert plan(awb) == ("2027-01-02", "evening", "confirmed")
+
+
+def test_no_is_not_said_twice_the_same_way():
+    chat = pilot()
+    for words in (["who won the match?"] * 2, ["give me 10% discount"] * 2, ["blah xyz"] * 2):
+        first, second = (ak(chat, w) for w in words)
+        assert first != second
+
+
+def test_an_old_database_keeps_its_chats(monkeypatch, tmp_path):
+    """An update brings new tables. What the server has collected so far must stay, also when the old version comes back."""
+    path = str(tmp_path / "old.db")
+    old = app.sqlite3.connect(path)
+    schema = re.sub(r"CREATE TABLE IF NOT EXISTS kept_slots.*?;", "", app.SCHEMA, flags=re.S)
+    assert "kept_slots" not in schema
+    old.executescript(schema)
+    old.execute("INSERT INTO opt_outs VALUES ('x','2026-12-26')")
+    old.commit(), old.close()
+    monkeypatch.setattr(app, "DB_PATH", path)
+    chat = pilot()
+    set_today(monkeypatch, SUNDAY)
+    ak(chat, "saturday evening", "yes")
+    assert app.row("SELECT COUNT(*) n FROM opt_outs")["n"] == 1 and app.kept_slot("A1")
+    app.db().executescript(schema)                               # the old version starts on the new file
+    assert app.kept_slot("A1")
+
+
 # -- What went wrong when Ak tried the call: dates, planned time, language, order questions ------
 
 def test_ak_hindi_call_word_for_word(monkeypatch):
@@ -725,7 +1004,7 @@ def test_ak_hindi_call_word_for_word(monkeypatch):
     awb, chat = ringing("hi", "2026-12-28", "afternoon")
     assert "सोमवार 28 दिसंबर" in call(chat, "answer")["say"]
     answer = call(chat, "said", "not today friday")
-    assert "up to 3 days ahead" in answer["say"] and answer["voice"] == "en-IN"
+    assert "Friday 1 January is possible" in answer["say"] and answer["voice"] == "en-IN"
     answer = call(chat, "said", "parso chaiye mujhe")
     assert "Somvaar 28 December ko kis time" in answer["say"] and answer["voice"] == "hi-IN"      # the planned afternoon is not kept silently
     answer = call(chat, "said", "what is todays date")
@@ -904,7 +1183,8 @@ def test_our_app_turns_the_voice_into_text(voice_service):
     assert heard(chat) == {"text": "tomorrow evening", "problem": ""}
     url, headers, body = voice_service["sent"][-1]
     assert url == app.AI_URL and headers["Authorization"] == "Bearer or-key" and body["provider"]["data_collection"] == "deny"
-    assert body["messages"][1]["content"] == [{"type": "input_audio", "input_audio": {"data": WAV, "format": "wav"}}]
+    assert body["messages"][1]["content"][1] == {"type": "input_audio", "input_audio": {"data": WAV, "format": "wav"}}
+    assert "Never answer the speaker" in body["messages"][0]["content"]                        # FIX-15
     assert plan(awb)[2] == "planned" and '"text"' not in str(app.rows("SELECT * FROM messages"))     # hearing alone changes nothing
     assert app.row("SELECT SUM(usd) usd FROM ai_calls")["usd"] == 0.0002
     voice_service["text"] = "  "

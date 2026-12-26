@@ -5,14 +5,14 @@ Plays the sample chats on the real practice TMS, through our own test endpoints.
 
 Every chat gets a fresh test parcel from POST /v1/sandbox/ndr. Afterwards we ask the TMS what it has,
 and compare that with the gold outcome. The TMS allows 30 requests a minute, so 40 chats take about
-six minutes. The clock is the real one: if "tomorrow" is a Sunday, the right result is a polite no.
+six minutes. The clock is the real one. If "tomorrow" is a Sunday, the right result is: say so, offer the closest day, and book that one after the "yes".
 """
 import json
 import os
 import sys
 import tempfile
 from collections import Counter
-from datetime import timedelta
+from datetime import date, timedelta
 
 os.environ.update(DB_PATH=os.path.join(tempfile.mkdtemp(), "real.db"), EVAL_ENDPOINTS="1")
 
@@ -44,7 +44,9 @@ def is_right(gold, ship, conv, said):
     if want == "reattempt":
         day = app.now().date() + timedelta(days=gold["day_offset"])
         if day.weekday() == 6:
-            return events == [] and any(word in said for word in SUNDAY)
+            booked = ship["next_attempt"] or {"date": "2000-01-01", "slot": ""}
+            return (events == ["REATTEMPT_SCHEDULED"] and booked["slot"] == gold["slot"] and any(word in said for word in SUNDAY)
+                    and abs((date.fromisoformat(booked["date"]) - day).days) == 1)
         return events == ["REATTEMPT_SCHEDULED"] and ship["next_attempt"] == {"date": day.isoformat(), "slot": gold["slot"]}
     if want == "address_update":
         return (events == ["ADDRESS_UPDATED"] and all(ship["address"].get(k) == gold[k] for k in ("line1", "landmark", "pincode"))
