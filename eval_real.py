@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from datetime import timedelta
 
 os.environ.update(DB_PATH=os.path.join(tempfile.mkdtemp(), "real.db"), EVAL_ENDPOINTS="1")
@@ -61,11 +62,16 @@ if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8") as f:
         cases = [json.loads(line) for line in f]
     count = int(sys.argv[2]) if len(sys.argv) > 2 else len(cases)
-    api, tms, right = TestClient(app.api), app.tms_for(app.tenant_for(KEY)), 0
+    api, tms, right, answers = TestClient(app.api), app.tms_for(app.tenant_for(KEY)), 0, Counter()
+    tms.http.event_hooks = {"response": [lambda r: answers.update([r.status_code])]}
     for number in range(count):
         case = cases[number * 7 % len(cases)]          # every 7th, so that a short run is a mix too
-        ship, conv, said = play(case, api, tms)
-        ok = is_right(case["gold"], ship, conv, said)
+        try:
+            ship, conv, said = play(case, api, tms)
+            ok = is_right(case["gold"], ship, conv, said)
+        except Exception as e:                         # a chat that can't be played counts as wrong
+            ok, ship, said = False, None, repr(e)
         right += ok
         print("ok   " if ok else "WRONG", case["conversation_id"], case["gold"]["action"], "" if ok else f"{case['gold']} -> {ship} | {said}", flush=True)
     print(f"{right} of {count} right on {tms.http.base_url}")
+    print("answers of the TMS:", dict(answers), "(a 500 was tried again with the same key)")

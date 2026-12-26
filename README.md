@@ -96,19 +96,23 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 214 tests, no internet needed
+pytest -q                                                       # 217 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
+TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
 ```
 
-The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail and lose replies on purpose. The sample chats belong to the pilot pack and are not in this repo: put the file in `data/`.
+The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail and lose replies on purpose. `eval_real.py` makes a fresh test parcel for every chat and then asks the practice TMS what it has saved. The sample chats belong to the pilot pack and are not in this repo: put the file in `data/`.
 
 | Measured on 26 Dec 2026 | Rules only |
 |---|---|
-| 300 sample chats: right action, day, slot and address in the TMS | 300 of 300 |
+| 300 sample chats on our copy of the TMS, with a Monday clock: right action, day, slot and address | 300 of 300 |
+| 300 sample chats on the real practice TMS (`eval_real.py`, Saturday 26 Dec) | 300 of 300 |
 | 44 harder messages written during the build (`data/hard_messages.jsonl`) | 28 of 44 |
 
-The second row can be repeated in the ops console, tab "AI check", with the AI switched on.
+On the practice TMS we sent 1,176 requests and 44 of them were answered with a 500. Each was tried again with the same key, and no change was written twice. In 47 of these chats the customer asked for "tomorrow", and that was a Sunday: there the right result is a polite no and nothing written.
+
+The third row can be repeated in the ops console, tab "AI check", with the AI switched on.
 
 The sample chats repeat the same phrases, so rules are enough for them. The harder messages show where the AI is needed.
 
@@ -134,6 +138,7 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 | The "before the delivery" part | idea and rules by Astitva, code by Claude | Astitva worked out the plan: ask the day before, remind on the day, call an hour before, then move to the weekend with a limit per slot. Claude checked it against the client brief (no Sundays, 3 days ahead) and wrote it |
 | The call in the browser | idea by Astitva, research and code by Claude | Astitva wanted a call that can also change the slot. Claude compared phone services and proposed the browser, Astitva chose it |
 | Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
+| The look of the screens | asked by Astitva, designed by Claude | Astitva wanted it more professional before the final test. Colors are in `.streamlit/config.toml`, the rest is `LOOK` in `app.py`. It was checked with drawn pictures of each page |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |
 | Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read, and writes down what a caller says. It never writes to a customer or to the TMS |
 | Inside the product | Gemini 3.8 Flash-Lite TTS through OpenRouter | reads our fixed sentences aloud in the call |

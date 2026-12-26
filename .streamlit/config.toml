@@ -1,0 +1,25 @@
+# The colors of the screens. The rest of the look is LOOK in app.py, section 14.
+[theme]
+base = "light"
+primaryColor = "#0b6b4f"
+backgroundColor = "#f3f7f5"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#12231c"
+linkColor = "#0b6b4f"
+borderColor = "#d9e3de"
+showWidgetBorder = true
+baseRadius = "10px"
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 600
+dataframeHeaderBackgroundColor = "#eaf1ed"
+dataframeBorderColor = "#d9e3de"
+
+[theme.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f7f5"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false       # the customer's browser sends nothing to Streamlit

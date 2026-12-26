@@ -22,7 +22,7 @@ Read it from top to bottom:
     11  Before the delivery: ask first, so that the driver doesn't go for nothing
     12  Background worker: polls the TMS, retries writes, sends reminders
     13  API: test endpoints and webhook
-    14  Screens: customer chat and ops console
+    14  Screens: customer chat, call page and ops console (the look is LOOK and .streamlit/config.toml)
 
 Sections 1 to 10 and 12 to 14 handle a delivery that has failed. That is the pilot.
 Section 11 tries to stop the failure before it happens. It runs on sample data,
@@ -31,6 +31,7 @@ because the practice TMS only shows parcels that have failed already.
 
 import base64
 import hashlib
+import html
 import io
 import json
 import logging
@@ -2730,6 +2731,7 @@ REASON = {"CUSTOMER_NOT_REACHABLE": "Not reachable", "ADDRESS_ISSUE": "Address i
           "CUSTOMER_REFUSED": "Refused", "COD_NOT_READY": "Cash not ready"}
 OUTCOME = {None: "", "reattempt": "Delivery booked", "address": "Address fixed", "prepaid": "Switched to prepaid", "rto": "Return confirmed",
            "opt_out": "Opted out", "no_reply": "No reply", "closed_politely": "Closed politely"}
+ACTION = {"reattempt": "Book a delivery", "address": "Fix the address", "prepaid": "Switch to prepaid", "rto": "Confirm the return"}
 LANGUAGE = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish", "ta": "Tamil", None: "Not known"}
 
 LIST_SQL = """
@@ -2738,7 +2740,7 @@ SELECT s.awb, s.brand, s.reason, s.city, s.outcome, s.attempted_at, s.resolved_a
 FROM shipments s
 LEFT JOIN conversations c ON c.rowid = (SELECT MAX(rowid) FROM conversations WHERE awb = s.awb)
 WHERE s.tenant_id != 'sample'     -- made-up parcels must not change the real numbers
-ORDER BY COALESCE(c.waiting_since, '') DESC, s.attempted_at DESC"""
+ORDER BY COALESCE(c.status, '') = 'with_team' DESC, COALESCE(c.waiting_since, '') DESC, s.attempted_at DESC"""     # who needs a person comes first
 
 
 def numbers(shipments):
@@ -2758,10 +2760,100 @@ def numbers(shipments):
             "inr_per_rescue": usd * USD_TO_INR / len(rescued) if rescued else None}
 
 
+# -- The look. Colors of buttons and fields are in .streamlit/config.toml, the rest is here.
+# Green = ours and "it worked", amber = a person has to look, red = failed or goes back, blue = we wait, gray = finished without a result.
+
+GREEN, AMBER, RED, BLUE, GRAY, PALE = "#1b8a5a", "#b7791f", "#c2412d", "#2f6fb5", "#6b7a73", "#a9b7b0"
+STATUS_COLOR = {None: PALE, "open": BLUE, "saving": BLUE, "resolved": GREEN, "with_team": AMBER, "opted_out": GRAY, "closed": GRAY, "before": BLUE}
+EVENT_COLOR = {"delivery_failed": RED, "rto_confirmed": RED, "opted_out": GRAY, "opted_out_in_tms": GRAY, "handed_to_team": AMBER, "taken_over_by_desk": AMBER,
+               "double_booking_blocked": AMBER, "driver_goes": AMBER, "reattempt_scheduled": GREEN, "address_updated": GREEN, "switched_to_prepaid": GREEN,
+               "delivery_confirmed": GREEN, "delivered": GREEN}
+EVENT_NAME = {"rto_confirmed": "Return confirmed", "opted_out_in_tms": "Opt-out saved in the TMS"}
+LOGO = '<i class="ndr-logo" aria-hidden="true"></i>'          # our own mark: a parcel with a tick, drawn in LOOK
+LOOK = """<style>
+:root { --ink: #12231c; --soft: #51645b; --line: #d9e3de; --green: #0b6b4f; --mint: #d9f3e4; --page: #f3f7f5; --chat: #e6eeea }
+header[data-testid="stHeader"] { background: transparent }
+.stMainBlockContainer { padding: 1.5rem 1.5rem 2rem; max-width: WIDTH; margin: 0 auto }
+[data-testid="stBottomBlockContainer"] { padding: .5rem 1.5rem 1.25rem; max-width: WIDTH; margin: 0 auto }
+.ndr-logo { display: block; width: 40px; height: 40px; flex: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b6b4f'/%3E%3Cpath d='M7.5 11.5 16 7.5l8.5 4v9L16 24.5l-8.5-4z' fill='none' stroke='white' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='m12 16 3 3 5.2-5.6' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat }
+.ndr-top { display: flex; align-items: center; gap: 12px; color: var(--ink) }
+.ndr-top b { display: block; font-size: 1.25rem; line-height: 1.2; letter-spacing: -.01em }
+.ndr-top span { color: var(--soft); font-size: .92rem }
+.ndr-hero h1 { font-size: clamp(2rem, 4.2vw, 3rem); line-height: 1.08; letter-spacing: -.025em; font-weight: 700; margin: 0 0 14px; padding: 0; color: var(--ink); text-wrap: balance }
+.ndr-hero p { font-size: 1.08rem; line-height: 1.55; color: var(--soft); max-width: 34em; margin: 0 }
+.ndr-card h3 { font-size: 1.2rem; line-height: 1.3; font-weight: 700; margin: 0 0 4px; padding: 0; color: var(--ink) }
+.ndr-card p { margin: 0; color: var(--soft); font-size: .95rem; line-height: 1.45 }
+.ndr-tag { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: .8rem; font-weight: 600; line-height: 1.5; background: var(--mint); color: var(--green); vertical-align: middle }
+[class*="st-key-card_"] { background: #fff; border-color: var(--line) !important; border-radius: 16px !important; box-shadow: 0 1px 2px rgba(18, 35, 28, .05) }
+.ndr-phone { border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--chat); box-shadow: 0 6px 22px -10px rgba(18, 35, 28, .3) }
+.ndr-phonetop { display: flex; align-items: center; gap: 12px; background: var(--green); color: #fff; padding: 12px 16px }
+.ndr-phonetop b { display: block; line-height: 1.25 }
+.ndr-phonetop span { font-size: .85rem; opacity: .88 }
+.ndr-phonetop .ndr-logo { border-radius: 11px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .55) }
+.ndr-chat { padding: 14px; background: var(--chat); color: var(--ink) }
+[data-testid="stMain"] [class*="st-key-card_"] .ndr-chat { border-radius: 12px }
+.ndr-chat .day { text-align: center; margin: 4px 0 12px }
+.ndr-chat .day span { background: #fff; color: var(--soft); border-radius: 8px; padding: 3px 12px; font-size: .8rem }
+.ndr-b { width: fit-content; max-width: min(82%, 34em); margin: 0 auto 8px 0; padding: 8px 12px 6px; border-radius: 4px 14px 14px 14px; background: #fff; box-shadow: 0 1px 1px rgba(18, 35, 28, .1) }
+.ndr-b.right { margin: 0 0 8px auto; border-radius: 14px 4px 14px 14px; background: #cdeed9 }
+.ndr-b.desk { background: #fdf0d5 }
+.ndr-b.call { border-left: 4px solid var(--green) }
+.ndr-b p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.42; font-size: 1rem }
+.ndr-b small { display: block; color: var(--soft); font-size: .78rem; line-height: 1.5 }
+.ndr-b time { display: block; text-align: right; color: var(--soft); font-size: .74rem; line-height: 1.4 }
+.ndr-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; margin: 12px 0 0 }
+.ndr-facts span { display: block; color: var(--soft); font-size: .8rem } .ndr-facts div div { color: var(--ink); overflow-wrap: anywhere; line-height: 1.4 }
+.ndr-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px }
+.ndr-bar { display: flex; gap: 2px; height: 14px; margin: 8px 0 10px }
+.ndr-bar i { min-width: 4px; border-radius: 3px }
+.ndr-key { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--ink); font-size: .92rem }
+.ndr-key i, .ndr-badge i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px }
+.ndr-badge { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 99px; padding: 2px 12px 2px 10px; font-size: .86rem; font-weight: 600; background: #fff; color: var(--ink) }
+.ndr-scroll { overflow-x: auto }
+.ndr-table { width: 100%; border-collapse: collapse; color: var(--ink) }
+.ndr-table th, .ndr-table td { border: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; text-align: right; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums }
+.ndr-table th:first-child { text-align: left; font-weight: 600 } .ndr-table tr:first-child th { color: var(--soft); font-size: .86rem; font-weight: 400 } .ndr-table tr:last-child > * { border-bottom: 0 }
+.ndr-table .wide { min-width: 220px } .ndr-table .wide b { display: inline-block; width: 3.2em }
+.ndr-part { display: inline-block; vertical-align: middle; width: 140px; height: 10px; border-radius: 4px; background: #e6eeea; overflow: hidden } .ndr-part i { display: block; height: 10px; border-radius: 4px; background: #1b8a5a }
+.ndr-time { list-style: none; margin: 4px 0 0; padding: 0 }
+.ndr-time li { position: relative; margin: 0; padding: 0 0 16px 24px; border-left: 2px solid var(--line); color: var(--ink) }
+.ndr-time li:last-child { border-color: transparent }
+.ndr-time i { position: absolute; left: -7px; top: 5px; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 3px #fff }
+.ndr-time time { color: var(--soft); font-size: .84rem; margin-left: 8px } .ndr-time p { margin: 2px 0 0; color: var(--soft); font-size: .92rem; overflow-wrap: anywhere }
+[data-testid="stMetric"] { background: #fff; border-color: var(--line) !important; border-radius: 14px !important }
+@media (max-width: 640px) {
+  .stMainBlockContainer { padding: 1rem .8rem 1.5rem }
+  .st-key-numbers [data-testid="stColumn"] { min-width: calc(50% - .5rem) !important; flex: 1 1 calc(50% - .5rem) !important }
+}
+</style>"""
+
+
+def look(st, width):
+    st.html(LOOK.replace("WIDTH", width))
+
+
+def safe(text):
+    """Every word that goes into our own HTML passes here, so a customer can't put links or code on the desk's screen."""
+    return html.escape(str(text if text is not None else ""))
+
+
+def top_bar(title, line):
+    return f'<div class="ndr-top">{LOGO}<div><b>{safe(title)}</b><span>{safe(line)}</span></div></div>'
+
+
+def badge(label, color):
+    return f'<span class="ndr-badge"><i style="background:{color}"></i>{safe(label)}</span>'
+
+
+def bubble(text, side="", when="", who=""):
+    return (f'<div class="ndr-b {side}">' + (f"<small>{safe(who)}</small>" if who else "") + f"<p>{safe(text)}</p>"
+            + (f"<time>{safe(when)}</time>" if when else "") + "</div>")
+
+
 def screens():
     """Streamlit runs this function again on every click."""
     import streamlit as st
-    st.set_page_config("NDR Rescue", "📦", layout="wide" if st.session_state.get("desk") and "chat" not in st.query_params else "centered")
+    st.set_page_config("NDR Rescue", "📦", layout="wide")
     if "chat" in st.query_params:
         customer_screen(st, st.query_params["chat"])
     elif st.session_state.get("desk"):
@@ -2770,49 +2862,64 @@ def screens():
         home_screen(st)
 
 
-def bubbles(st, chat_id, for_desk=False):
-    who = {"customer": ("user", "👤"), "agent": ("assistant", "🤖"), "desk": ("assistant", "🧑‍💼"), "call": ("assistant", "📞")}
+def bubbles(st, chat_id, for_desk=False, head=""):
+    """The chat like in a messenger. The customer sees their own words on the right, the desk sees ours on the right."""
+    who = {"customer": "Customer", "agent": "Agent", "desk": "Desk", "call": "Call in the browser. No phone rings."}
+    parts, day = [], ""
     for m in rows("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", chat_id):
-        role, icon = who[m["sender"]]
-        with st.chat_message(role, avatar=icon):
-            if m["sender"] == "call":
-                st.caption("A call in the browser. No phone rings. It says:")
-            st.text(m["text"])               # plain text: a customer can't put links or HTML on the desk's screen
-            if for_desk:
-                st.caption(f"{m['sender']} · {m['at'][11:16]}")
+        if m["at"][:10] != day:
+            day = m["at"][:10]
+            parts.append(f'<div class="day"><span>{date.fromisoformat(day):%a %d %b}</span></div>')
+        side = "right" if (m["sender"] == "customer") != for_desk else ""
+        label = who[m["sender"]] if for_desk or m["sender"] == "call" else "Dellivery's team" if m["sender"] == "desk" else ""
+        parts.append(bubble(m["text"], f"{side} {m['sender'] if m['sender'] in ('desk', 'call') else ''}", m["at"][11:16], label))
+    chat = f'<div class="ndr-chat">{"".join(parts) or "No messages yet."}</div>'
+    st.html(f'<div class="ndr-phone">{head}{chat}</div>' if head else chat)
+
+
+def chat_head(line):
+    return f'<div class="ndr-phonetop">{LOGO}<div><b>Dellivery</b><span>{safe(line)}</span></div></div>'
+
+
+EXAMPLE = [("", "Our courier came to deliver it but could not reach you.\nWhen should we bring it?"), ("right", "monday shaam ko"),
+           ("", "Delivery: Monday 28 Dec, shaam\nKya yeh sahi hai? Haan ya nahi mein jawab dein."), ("right", "haan"),
+           ("", "Ho gaya. Aapki delivery Monday 28 Dec, shaam ke liye book hai.\nKripya ₹399 ready rakhein.")]
 
 
 def home_screen(st):
-    st.title("📦 NDR Rescue")
-    st.write("A chat agent for Dellivery. When a cash-on-delivery parcel could not be delivered, it writes to the customer "
-             "in English, Hindi, Hinglish or Tamil, fixes the problem, and saves the result in the courier's system.")
-    left, right = st.columns(2)
-    with left.container(border=True):
-        st.subheader("Try it as a customer")
-        st.caption("Creates a new test parcel in the practice TMS and opens its chat.")
-        reason = st.selectbox("Why did the delivery fail?", list(REASON), format_func=REASON.get)
-        language = st.selectbox("Language of the first message", ["en", "hi", "ta"], format_func=LANGUAGE.get)
-        if st.button("Start the chat", type="primary", disabled=not TMS_API_KEY):
+    look(st, "1120px")
+    st.html(top_bar("NDR Rescue", "Chat agent for Dellivery"))
+    left, right = st.columns([6, 5], gap="large", vertical_alignment="center")
+    left.html("""<div class="ndr-hero"><h1>Rescue the parcel before it goes back</h1>
+<p>A cash-on-delivery parcel could not be delivered. The agent writes to the customer in English, Hindi, Hinglish or Tamil, fixes the problem, and saves the result in the courier's system.</p></div>""")
+    with left.container(border=True, key="card_try"):
+        st.html('<div class="ndr-card"><h3>Try it as a customer</h3><p>Makes a new test parcel in the practice TMS and opens its chat.</p></div>')
+        one, two = st.columns(2)
+        reason = one.selectbox("Why did the delivery fail?", list(REASON), format_func=REASON.get)
+        language = two.selectbox("Language of the first message", ["en", "hi", "ta"], format_func=LANGUAGE.get)
+        if st.button("Start the chat", type="primary", disabled=not TMS_API_KEY, width="stretch"):
             with st.spinner("Asking the TMS for a test parcel..."):
                 try:
                     st.query_params["chat"] = new_test_parcel(reason, language)
                     st.rerun()
                 except TMSError as e:
                     st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
-    with left.container(border=True):
-        st.subheader("Before a delivery (sample data)")
-        st.caption("A made-up parcel, planned for the next delivery day. Our agent asks first if you will be there.")
+    right.html(f'<div class="ndr-phone">{chat_head("An example chat")}<div class="ndr-chat">{"".join(bubble(text, side) for side, text in EXAMPLE)}</div></div>')
+    left, right = st.columns([6, 5], gap="large")
+    with left.container(border=True, key="card_before", height="stretch"):
+        st.html('<div class="ndr-card"><h3>Before a delivery <span class="ndr-tag">Sample data</span></h3>'
+                "<p>A made-up parcel, planned for the next delivery day. The agent asks first if you will be there.</p></div>")
         first = st.selectbox("Language", ["en", "hi", "ta"], format_func=LANGUAGE.get, key="before_lang")
-        if st.button("Get the first message"):
+        if st.button("Get the first message", width="stretch"):
             awb = plan_sample_visit(min(d for d in open_days() if d > now().date()), language=first)
             work_on_visit(awb, right_now=True)
             st.query_params["chat"] = visit_of(awb)["conversation_id"]
             st.rerun()
-    with right.container(border=True):
-        st.subheader("Ops console")
-        with st.form("login"):
+    with right.container(border=True, key="card_desk", height="stretch"):
+        st.html('<div class="ndr-card"><h3>Ops console</h3><p>For Dellivery\'s desk: every chat, the numbers, and the cases that need a person.</p></div>')
+        with st.form("login", border=False):
             password = st.text_input("Password", type="password")
-            if st.form_submit_button("Log in"):
+            if st.form_submit_button("Log in", width="stretch"):
                 if OPS_PASSWORD and secrets.compare_digest(password.encode(), OPS_PASSWORD.encode()):
                     st.session_state.desk = True
                     st.rerun()
@@ -2835,15 +2942,14 @@ def customer_screen(st, chat_id):
     if not conv:
         st.error("This chat does not exist.")
         return
-    st.subheader(f"📦 Dellivery · your {ship['brand']} order")
-
+    look(st, "640px")
     plan = visit_of(ship["awb"]) if conv["before"] else None
 
     @st.fragment(run_every=4)                # shows reminders and messages of the desk without a reload
     def live():
         if plan and visit_of(ship["awb"]) != plan:
             st.rerun()                       # the call on the other page changed the plan: the buttons must change too
-        bubbles(st, chat_id)
+        bubbles(st, chat_id, head=chat_head(f"Automated assistant · your {ship['brand']} order"))
 
     live()
     if conv["before"]:
@@ -2865,14 +2971,14 @@ def before_buttons(st, chat_id, ship):
         return ""
     last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", chat_id)
     if last and last["sender"] == "call":
-        st.link_button("📞 Answer the call (opens a new tab)", f"/call/{chat_id}", type="primary")
+        st.link_button("Answer the call (opens a new tab)", f"/call/{chat_id}", type="primary", icon=":material/call:", width="stretch")
         st.caption("This is a call in the browser, not a phone call. Please allow the microphone. Or press a key:")
         yes, no = st.columns(2)
-        if yes.button("Press 1: I will be there"):
+        if yes.button("Press 1: I will be there", width="stretch"):
             return "yes"
-        if no.button("Press 2: another time"):
+        if no.button("Press 2: another time", width="stretch"):
             return "no"
-    if st.button("Don't answer (jump to the next step)", help="Only for the demo. In real life the next step waits for its time."):
+    if st.button("Don't answer (jump to the next step)", type="tertiary", help="Only for the demo. In real life the next step waits for its time."):
         work_on_visit(ship["awb"], right_now=True)
         st.rerun()
     return ""
@@ -2882,36 +2988,58 @@ CALL_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Call from Dellivery</title>
 <style>
-  :root { color-scheme: light dark }
-  body { font: 17px/1.5 system-ui, sans-serif; max-width: 460px; margin: 0 auto; padding: 20px; text-align: center }
-  .note { border: 1px solid #8886; border-radius: 12px; padding: 10px 14px; font-size: 15px }
-  .small { font-size: 13px; opacity: .75 }
-  #phone { font-size: 64px; margin: 18px 0 0 }
-  .ringing #phone { animation: ring .5s infinite alternate }
-  @keyframes ring { from { transform: rotate(-14deg) } to { transform: rotate(14deg) } }
-  @media (prefers-reduced-motion: reduce) { .ringing #phone { animation: none } }
-  button { font: inherit; padding: 11px 22px; margin: 5px; border-radius: 99px; border: 1px solid #8888; cursor: pointer }
-  #answer, #talk { background: #15803d; color: #fff; border: 0 } #decline, #hangup { background: #b91c1c; color: #fff; border: 0 }
-  .chosen { outline: 3px solid #2563eb }
-  #state { min-height: 1.6em; font-weight: 600 }
-  #log { list-style: none; padding: 0; text-align: left } #log li { margin: 8px 0; padding: 8px 12px; border-radius: 12px; background: #8882 }
-  #log li.me { margin-left: 48px; background: #2563eb33 }
-  input { font: inherit; padding: 9px; border-radius: 10px; border: 1px solid #8888; width: 60% }
-  [hidden] { display: none }
-  meter { width: 60%; height: 14px }
-</style></head><body>
+  :root { color-scheme: dark }
+  * { box-sizing: border-box }
+  body { font: 17px/1.5 system-ui, sans-serif; margin: 0; background: #04261c; color: #f1faf5 }
+  main { max-width: 440px; height: max(100dvh, 640px); margin: 0 auto; padding: 14px 18px 12px; display: flex; flex-direction: column; text-align: center;
+         background: linear-gradient(#0d5a43, #06382a 60%, #04281e) }
+  p { margin: 0 }
+  .note { font-size: 13.5px; line-height: 1.4; background: #ffffff14; border-radius: 12px; padding: 8px 12px }
+  .small { font-size: 13px; line-height: 1.4; color: #bcd8cb }
+  #phone { position: relative; margin: 0 auto; background: #f1faf5 } #phone svg { display: block; width: 100% }
+  .ringing #phone { width: 104px; padding: 14px; border-radius: 32px; margin: 56px auto 34px }
+  .ringing #phone::before, .ringing #phone::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 2px solid #8fe0bb; animation: ring 1.8s infinite ease-out }
+  .ringing #phone::after { animation-delay: .9s }
+  @keyframes ring { from { transform: scale(1); opacity: .9 } to { transform: scale(1.75); opacity: 0 } }
+  @media (prefers-reduced-motion: reduce) { .ringing #phone::before { animation: none; transform: scale(1.2) } .ringing #phone::after { animation: none } }
+  .incall #phone, .over #phone { width: 52px; padding: 7px; border-radius: 16px; margin: 14px auto 6px }
+  h1 { font-size: 27px; line-height: 1.2; margin: 0; letter-spacing: -.01em } .incall h1 { font-size: 21px }
+  #state { min-height: 1.6em; margin: 4px 0 12px; color: #a9ecca; font-weight: 600 }
+  button { font: inherit; font-weight: 600; color: inherit; border: 0; cursor: pointer }
+  button:focus-visible, input:focus-visible { outline: 3px solid #ffd479; outline-offset: 2px }
+  #languages { display: inline-flex; align-self: center; background: #ffffff14; border-radius: 99px; padding: 4px }
+  #languages button { background: none; padding: 7px 18px; border-radius: 99px; font-size: 15.5px } #languages .chosen { background: #f1faf5; color: #0b4a37 }
+  #ringing { margin-top: auto; padding: 24px 0 30px; display: flex; justify-content: space-evenly }
+  #ringing button { background: none; font-size: 15.5px } #ringing svg { display: block; width: 72px; height: 72px; padding: 19px; margin: 0 auto 8px; border-radius: 50%; color: #fff }
+  #answer svg { background: #1fa463 } #decline svg { background: #d13b2f; transform: rotate(135deg) }
+  #log { list-style: none; margin: 14px -18px 10px; padding: 12px 18px; flex: 1; min-height: 130px; overflow-y: auto; background: #00000026; text-align: left; font-size: 16px }
+  #log li { width: fit-content; max-width: 86%; margin: 0 0 8px; padding: 8px 13px; border-radius: 4px 15px 15px 15px; background: #f1faf5; color: #12231c; overflow-wrap: anywhere }
+  #log li.me { margin-left: auto; border-radius: 15px 4px 15px 15px; background: #bfeed2 }
+  .ringing #log { display: none }
+  #incall { display: flex; flex-wrap: wrap; gap: 10px } [hidden] { display: none !important }
+  #incall > button { flex: 1 1 40%; padding: 14px 10px; border-radius: 99px; font-size: 18px } #talk { background: #1fa463; color: #fff } #hangup { background: #d13b2f; color: #fff }
+  #typed { flex: 0 0 100%; display: flex; gap: 8px; margin: 0 }
+  #typed button { padding: 10px 18px; border-radius: 99px; background: #ffffff24 }
+  input { font: inherit; flex: 1; min-width: 0; padding: 11px 18px; border-radius: 99px; border: 1px solid #ffffff40; background: #ffffff14; color: inherit } input::placeholder { color: #bcd8cb; opacity: 1 }
+  meter { flex: 0 0 100%; width: 100%; height: 6px; background: #ffffff1f; border: 0; border-radius: 9px; -webkit-appearance: none; appearance: none }
+  meter::-webkit-meter-bar { height: 6px; background: #ffffff1f; border: 0; border-radius: 9px } meter::-webkit-meter-optimum-value { background: #8fe0bb; border-radius: 9px }
+  meter::-moz-meter-bar { background: #8fe0bb; border-radius: 9px }
+  #hint, #voicehint { margin-bottom: 6px } #hint:empty, #voicehint:empty { display: none } #privacy { padding-top: 10px; font-size: 12.5px }
+  @media (min-width: 700px) { body { display: grid; place-items: center; min-height: 100dvh } main { height: min(94dvh, 860px); min-height: 640px; border-radius: 34px; box-shadow: 0 0 0 1px #ffffff1c, 0 24px 60px #0008; overflow: hidden } }
+</style></head><body><main>
 <p class="note"><b>This is a call in your browser, not a phone call.</b><br>No phone rings and no number is dialled.</p>
-<div id="phone" aria-hidden="true">📞</div>
+<div id="phone" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="#0b6b4f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M7 11.4 16 7l9 4.4v9.2L16 25l-9-4.4z"/><path d="m12 16 3 3 5.2-5.6"/></svg></div>
 <h1>Dellivery</h1>
 <p id="state" role="status"></p>
 <div id="languages" hidden><button data-lang="en">English</button><button data-lang="hi">हिन्दी</button><button data-lang="ta">தமிழ்</button></div>
-<div id="ringing" hidden><button id="answer">Answer</button><button id="decline">Decline</button></div>
-<div id="incall" hidden><button id="talk">🎤 Speak</button><button id="hangup">Hang up</button>
-  <p><meter id="level" min="0" max="0.15" aria-label="How loud you are"></meter></p>
-  <form id="typed"><input id="words" maxlength="500" aria-label="Your answer" placeholder="Or type your answer" autocomplete="off"><button>Send</button></form></div>
-<p id="hint" class="small"></p><p id="voicehint" class="small"></p>
+<div id="ringing" hidden><button id="decline"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>Decline</button><button id="answer"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>Answer</button></div>
 <ol id="log"></ol>
+<p id="hint" class="small"></p><p id="voicehint" class="small"></p>
+<div id="incall" hidden><meter id="level" min="0" max="0.15" aria-label="How loud you are"></meter>
+  <button id="talk">Speak</button><button id="hangup">Hang up</button>
+  <form id="typed"><input id="words" maxlength="500" aria-label="Your answer" placeholder="Or type your answer" autocomplete="off"><button>Send</button></form></div>
 <p id="privacy" class="small"></p>
+</main>
 <script>
 // Two ways to listen and two ways to speak: "app" = our app with its OpenRouter key, "browser" = built into the browser.
 // If one way fails, the page says why and takes the other one. Typing always works.
@@ -2948,6 +3076,7 @@ function add(who, text) {
   line.className = who;
   line.textContent = (who === "me" ? "You: " : "Dellivery: ") + text;        // textContent: words can never become code
   $("log").append(line);
+  $("log").scrollTop = $("log").scrollHeight;
 }
 function quiet() {                           // stop talking and stop listening
   if (mouth) mouth.cancel();
@@ -3079,12 +3208,12 @@ function cantHear(way, problem, code) {      // say why, and use the other way i
 async function listen(code) {
   const mine = turn;
   if (broken.app) return broken.browser ? yourTurn("This browser can't listen. Please type, or use Chrome or Edge.") : browserListens(code, mine);
-  $("state").textContent = "🎤 Listening. Please speak";
-  $("talk").textContent = "✔ Done";
+  $("state").textContent = "Listening. Please speak";
+  $("talk").textContent = "Done";
   let voice, answer;
   try { voice = await record(mine); }
   catch (e) { voice = e; }
-  $("talk").textContent = "🎤 Speak";
+  $("talk").textContent = "Speak";
   if (mine !== turn) return;
   if (voice instanceof Error || (voice && voice.name)) return yourTurn(voice.name === "NotAllowedError" ? "The microphone is blocked. Allow it next to the address bar and press Speak, or type."
     : "No microphone was found (" + voice.name + "). Connect one and press Speak, or type.");
@@ -3107,7 +3236,7 @@ function browserListens(code, mine) {
   let heard = "", problem = "";
   me.lang = code;
   me.interimResults = true;
-  me.onresult = e => { heard = [...e.results].map(r => r[0].transcript).join(" ").trim(); $("state").textContent = "🎤 " + heard; };
+  me.onresult = e => { heard = [...e.results].map(r => r[0].transcript).join(" ").trim(); $("state").textContent = heard; };
   me.onerror = e => { problem = e.error; };
   me.onend = () => {
     if (me !== ears) return;                 // we stopped it ourselves
@@ -3117,7 +3246,7 @@ function browserListens(code, mine) {
     if (problem === "not-allowed" || problem === "audio-capture") return yourTurn("The microphone is blocked. Allow it next to the address bar and press Speak, or type.");
     cantHear("browser", problem, code);
   };
-  $("state").textContent = "🎤 Listening. Please speak";
+  $("state").textContent = "Listening. Please speak";
   me.start();
 }
 
@@ -3189,9 +3318,10 @@ else { show("over"); $("state").textContent = "There is no call for you right no
 
 
 def console_screen(st):
-    head, out = st.columns([6, 1])
-    head.title("NDR desk")
-    if out.button("Log out"):
+    look(st, "1500px")
+    head, out = st.columns([6, 1], vertical_alignment="center")
+    head.html(top_bar("NDR desk", "Failed deliveries, live from the courier's system"))
+    if out.button("Log out", width="stretch"):
         st.session_state.clear()
         st.rerun()
 
@@ -3212,14 +3342,16 @@ def console_screen(st):
               and (not brand or s["brand"] in brand) and (not city or s["city"] in city) and search.strip().lower() in s["awb"].lower()]
 
     n = numbers(chosen)
-    cells = st.columns(8)
+    with st.container(key="numbers"):
+        cells = st.columns(4) + st.columns(4)
     for cell, (label, value) in zip(cells, [
             ("Failed deliveries", len(chosen)), ("Contacted", n["contacted"]), ("Resolved", n["resolved"]),
             ("Rescued", f"{n['rescued_pct']:.0f}%" if n["contacted"] else "-"),
             ("Median time to resolve", "-" if n["median_minutes"] is None else f"{n['median_minutes']:.0f} min"),
             ("Needs the team", n["with_team"]), ("Opted out", n["opted_out"]),
             ("AI cost per rescue", "-" if n["inr_per_rescue"] is None else f"₹{n['inr_per_rescue']:.2f}")]):
-        cell.metric(label, value)
+        cell.metric(label, value, border=True)
+    standing_bar(st, chosen)
     st.caption("Rescued = contacted parcels with a booked delivery, a fixed address or a switch to prepaid. Numbers follow the filters.")
 
     live_tab, before_tab, reason_tab, write_tab, brand_tab, ai_tab = st.tabs(
@@ -3229,25 +3361,32 @@ def console_screen(st):
     with live_tab:
         left, right = st.columns([3, 2])
         with left:
-            table = [{"AWB": s["awb"], "Status": STATUS[s["status"]] + (" (person)" if s["human"] else ""), "Result": OUTCOME.get(s["outcome"], s["outcome"]),
+            table = [{"AWB": s["awb"], "Status": [STATUS[s["status"]]], "With": "person" if s["human"] else "agent" if s["chat"] else "", "Result": OUTCOME.get(s["outcome"], s["outcome"]),
                       "Reason": REASON.get(s["reason"], s["reason"]), "Language": LANGUAGE.get(s["lang"], s["lang"]), "Brand": s["brand"], "City": s["city"],
                       "Failed at": (s["attempted_at"] or "")[:16].replace("T", " ")} for s in chosen]
-            picked = st.dataframe(table, hide_index=True, height=560, on_select="rerun", selection_mode="single-row", key="list")
+            st.session_state.list_shown = [s["awb"] for s in chosen]
+            if "list_awb" not in st.session_state and chosen and chosen[0]["chat"]:
+                st.session_state.list_awb = chosen[0]["awb"]          # start with the first chat instead of an empty panel
+            st.dataframe(table, hide_index=True, height=560, on_select=lambda: remember_pick(st, "list"), selection_mode="single-row", key="list", column_config={
+                "Status": st.column_config.MultiselectColumn(options=list(STATUS.values()), color=[STATUS_COLOR[k] for k in STATUS], width="medium"),
+                "AWB": st.column_config.TextColumn(width="medium")})
             if st.button("Refresh"):
                 st.rerun()
         with right:
-            index = picked.selection.rows
-            if index and index[0] < len(chosen):
-                parcel_panel(st, chosen[index[0]]["awb"])
+            if st.session_state.get("list_awb"):
+                with st.container(border=True, key="card_parcel"):
+                    parcel_panel(st, st.session_state.list_awb)
             else:
                 st.info("Pick a parcel in the list to see its chat and timeline.")
     with reason_tab:
-        table = []
+        lines = []
         for key, label in REASON.items():
             r = numbers([s for s in chosen if s["reason"] == key])
-            table.append({"Failure reason": label, "Contacted": r["contacted"], "Resolved": r["resolved"], "Rescued": r["rescued"],
-                          "Rescued %": r["rescued_pct"], "Returns": r["rto"], "Needs the team": r["with_team"]})
-        st.dataframe(table, hide_index=True, column_config={"Rescued %": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f%%")})
+            lines.append(f'<tr><th>{label}</th><td>{r["contacted"]}</td><td>{r["resolved"]}</td><td>{r["rescued"]}</td><td class="wide"><div class="ndr-part"><i style="width:{r["rescued_pct"]:.0f}%"></i></div>'
+                         f'<b>{r["rescued_pct"]:.0f}%</b></td><td>{r["rto"]}</td><td>{r["with_team"]}</td></tr>')
+        with st.container(border=True, key="card_reasons"):
+            st.html('<div class="ndr-scroll"><table class="ndr-table"><tr><th>Failure reason</th><th>Contacted</th><th>Resolved</th><th>Rescued</th><th>Rescued, share of contacted</th>'
+                    f'<th>Goes back</th><th>Needs the team</th></tr>{"".join(lines)}</table></div>')
     with write_tab:
         st.caption("Every change sent to the TMS, once per key. \"waiting\" = the TMS was down, the app keeps trying with the same key.")
         st.dataframe(rows("SELECT created_at, awb, action, status, tries, error, idem_key FROM writes ORDER BY created_at DESC LIMIT 200"), hide_index=True)
@@ -3257,34 +3396,57 @@ def console_screen(st):
         ai_check(st)
 
 
+def remember_pick(st, key):
+    """FIX-13: the list changes while somebody works in it (a new reply moves a chat to the top). Streamlit only knows
+    the number of the picked row, so the panel jumped to another customer. We keep the tracking number instead."""
+    picked, shown = st.session_state[key].selection.rows, st.session_state[key + "_shown"]
+    st.session_state[key + "_awb"] = shown[picked[0]] if picked and picked[0] < len(shown) else None
+
+
+def standing_bar(st, shipments):
+    """One bar for all contacted parcels: how many are rescued, wait, need a person or go back."""
+    groups = {"Rescued": GREEN, "Waiting for the customer": BLUE, "Needs the team": AMBER, "Goes back": RED, "Opted out or closed": GRAY}
+    count = dict.fromkeys(groups, 0)
+    for s in shipments:
+        if s["contacted_at"] and s["status"] is not None:
+            count["Rescued" if s["outcome"] in RESCUED else "Goes back" if s["outcome"] == "rto" else "Needs the team" if s["status"] == "with_team"
+                  else "Waiting for the customer" if s["status"] in ("open", "saving", "before") else "Opted out or closed"] += 1
+    total = sum(count.values())
+    if total:
+        bar = "".join(f'<i style="flex:{n};background:{groups[k]}" title="{k}: {n}"></i>' for k, n in count.items() if n)
+        key = "".join(f'<span><i style="background:{groups[k]}"></i>{k} <b>{n}</b></span>' for k, n in count.items())
+        st.html(f'<div class="ndr-card"><p>Where the {total} contacted parcels stand</p></div><div class="ndr-bar">{bar}</div><div class="ndr-key">{key}</div>')
+
+
 def before_screen(st):
     st.info("Sample data. The practice TMS only lists parcels that have failed, so these planned deliveries are made up, and the calls are simulated. "
             "The numbers at the top of the page don't include them.")
     visits = rows("""SELECT v.*, s.name, s.brand, s.city, s.lang FROM visits v JOIN shipments s ON s.awb=v.awb ORDER BY v.day DESC, v.slot, v.rowid DESC""")
     count = lambda *states: sum(v["status"] in states for v in visits)
-    cells = st.columns(5)
+    with st.container(key="numbers_before"):
+        cells = st.columns(5)
     for cell, (label, value) in zip(cells, [("Planned deliveries", len(visits)), ("Customer said yes", count("confirmed")), ("Waiting for an answer", count("planned")),
                                             ("Moved before the trip", sum(e["n"] for e in rows("SELECT COUNT(DISTINCT awb) n FROM events WHERE kind='trip_moved'"))),
                                             ("Driver goes anyway", count("driver_goes"))]):
-        cell.metric(label, value)
+        cell.metric(label, value, border=True)
     if st.button("Make 5 sample deliveries"):
         for _ in range(5):
             plan_sample_visit()
         st.rerun()
     left, right = st.columns([3, 2])
     with left:
-        picked = st.dataframe([{"AWB": v["awb"], "Day": day_name(date.fromisoformat(v["day"]), "en"), "Slot": v["slot"], "Status": VISIT[v["status"]],
+        st.session_state.visits_shown = [v["awb"] for v in visits]
+        st.dataframe([{"AWB": v["awb"], "Day": day_name(date.fromisoformat(v["day"]), "en"), "Slot": v["slot"], "Status": VISIT[v["status"]],
                                 "Tries": f"{v['tries']} of {len(CONTACTS)}", "Moved": v["moves"], "Customer": v["name"], "City": v["city"], "Language": LANGUAGE.get(v["lang"])}
-                               for v in visits], hide_index=True, on_select="rerun", selection_mode="single-row", key="visits")
+                               for v in visits], hide_index=True, on_select=lambda: remember_pick(st, "visits"), selection_mode="single-row", key="visits")
         st.caption(f"Places taken (limit {SLOT_LIMIT} per city, day and slot; set with SLOT_LIMIT)")
         st.dataframe(rows("""SELECT s.city, v.day, v.slot, COUNT(*) AS planned FROM visits v JOIN shipments s ON s.awb=v.awb
                              WHERE v.status IN ('planned','confirmed','driver_goes') GROUP BY 1,2,3 ORDER BY 2,1,3"""), hide_index=True)
     with right:
-        index = picked.selection.rows
-        if not index or index[0] >= len(visits):
+        visit = next((v for v in visits if v["awb"] == st.session_state.get("visits_awb")), None)
+        if not visit:
             st.caption("Pick a delivery to see its chat.")
             return
-        visit = visits[index[0]]
         if visit["status"] == "planned" and st.button("Play the next step now", type="primary", help="Doesn't wait for the clock"):
             work_on_visit(visit["awb"], right_now=True)
             st.rerun()
@@ -3301,17 +3463,17 @@ def before_screen(st):
                 except TMSError as e:
                     st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
         chat_tab, time_tab = st.tabs(["Chat", "Timeline"])
-        with chat_tab, st.container(height=400):
+        with chat_tab, st.container(height=420, border=False, autoscroll=True):
             bubbles(st, visit["conversation_id"], for_desk=True)
         with time_tab:
             timeline(st, visit["awb"])
 
 
 def timeline(st, awb):
-    for e in rows("SELECT * FROM events WHERE awb=? ORDER BY id DESC", awb):
-        st.markdown(f"**{e['kind'].replace('_', ' ')}** · {e['at'][:16].replace('T', ' ')}")
-        if e["detail"]:
-            st.caption(e["detail"])
+    lines = [f'<li><i style="background:{EVENT_COLOR.get(e["kind"], PALE)}"></i><b>{safe(EVENT_NAME.get(e["kind"], e["kind"].replace("_", " ").capitalize()))}</b>'
+             f'<time>{e["at"][8:10]}/{e["at"][5:7]} {e["at"][11:16]}</time>' + (f'<p>{safe(e["detail"])}</p>' if e["detail"] else "") + "</li>"
+             for e in rows("SELECT * FROM events WHERE awb=? ORDER BY id DESC", awb)]
+    st.html(f'<ol class="ndr-time">{"".join(lines)}</ol>')
 
 
 def ai_check(st):
@@ -3335,7 +3497,7 @@ def brand_settings(st, brands):
     now_set = brand_rules(brand)
     with st.form("brand"):
         tone = st.radio("Greeting", ["friendly", "formal"], index=["friendly", "formal"].index(now_set["tone"]), horizontal=True)
-        actions = st.multiselect("The agent may do this by itself (the rest goes to the desk)", ORDER, now_set["actions"], format_func=OUTCOME.get)
+        actions = st.multiselect("The agent may do this by itself (the rest goes to the desk)", ORDER, now_set["actions"], format_func=ACTION.get)
         languages = st.multiselect("Languages, the first one is the fallback", ["en", "hi", "hinglish", "ta"], now_set["languages"], format_func=LANGUAGE.get)
         if st.form_submit_button("Save"):
             if actions and languages:
@@ -3348,9 +3510,12 @@ def brand_settings(st, brands):
 def parcel_panel(st, awb):
     ship = row("SELECT * FROM shipments WHERE awb=?", awb)
     chat = row("SELECT * FROM conversations WHERE awb=? ORDER BY rowid DESC LIMIT 1", awb)
-    st.subheader(awb)
-    st.caption(f"{ship['brand']} · {ship['item']} · ₹{ship['cod_amount'] or 0:g} {ship['payment_mode']} · attempt {ship['attempt_no']} · "
-               f"courier: \"{ship['remark']}\" · {ship['name']}, {str(ship['phone'])[:2]}XXXXXX{str(ship['phone'])[-2:]}")
+    status = chat["status"] if chat else None
+    facts = {"Customer": f"{ship['name']}, {str(ship['phone'])[:2]}XXXXXX{str(ship['phone'])[-2:]}", "Order": f"{ship['brand']}, {ship['item']}",
+             "To pay": f"₹{ship['cod_amount'] or 0:g} {ship['payment_mode']}", "Failed because": f"{REASON.get(ship['reason'], ship['reason'])}, attempt {ship['attempt_no']}",
+             "Courier's note": ship["remark"], "Result": OUTCOME.get(ship["outcome"], ship["outcome"]) or "-"}
+    st.html(f'<div class="ndr-card ndr-title"><h3>{safe(awb)}</h3>{badge(STATUS[status], STATUS_COLOR[status])}</div><div class="ndr-facts">'
+            + "".join(f"<div><span>{k}</span><div>{safe(v)}</div></div>" for k, v in facts.items()) + "</div>")
     if not chat:
         if st.button("Contact this customer", type="primary"):
             open_chat_once(awb)
@@ -3365,7 +3530,7 @@ def parcel_panel(st, awb):
 
         @st.fragment(run_every=4)
         def live():
-            with st.container(height=400):
+            with st.container(height=420, border=False, autoscroll=True):
                 bubbles(st, chat["id"], for_desk=True)
 
         live()
@@ -3383,7 +3548,7 @@ def parcel_panel(st, awb):
 
 def desk_actions(st, ship, chat):
     """The desk uses the same write_back() as the agent, so the same safety rules hold."""
-    action = st.selectbox("Action", ["reattempt", "address", "prepaid", "rto"], format_func=OUTCOME.get)
+    action = st.selectbox("Action", list(ACTION), format_func=ACTION.get)
     with st.form("act"):
         d = {}
         if action == "reattempt":

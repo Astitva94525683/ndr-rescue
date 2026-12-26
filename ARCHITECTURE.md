@@ -153,7 +153,7 @@ sequenceDiagram
 | OpenRouter between us and the model | one key for many models, a spare model is one word in the settings, each answer reports its price | one more company sees the masked text. We ask for providers that don't keep it (`data_collection: deny`) |
 | SQLite in one process | no database server, easy to run and to explain | one server only. For a full rollout, move to Postgres |
 | Polling and webhook together | no NDR is missed | 40 calls per full poll, spread over two minutes so that chats have room |
-| Streamlit for the screens | one language in the whole project | less control over the look than a JavaScript front end |
+| Streamlit for the screens | one language in the whole project | less control over the look than a JavaScript front end. Chat bubbles, timeline and bars are our own small HTML, and every customer word in it goes through `safe()` |
 | The TMS key sits in the database | test keys and the live key work the same way | the database file must be protected like a password |
 
 ## Phase two

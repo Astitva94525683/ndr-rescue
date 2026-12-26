@@ -1044,3 +1044,43 @@ def test_screens():
 
     values = {m.label: m.value for m in page.metric}
     assert values["Contacted"] == "1" and values["Rescued"] == "100%"
+
+
+def test_a_customer_cannot_put_code_on_the_screen():
+    from streamlit.testing.v1 import AppTest
+    chat, _ = start(parcel())
+    app.customer_says(chat, "<img src=x onerror=alert(1)><a href='http://bad'>pay here</a>")
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20)
+    page.query_params["chat"] = chat
+    page.run()
+    shown = "".join(x.proto.body for x in page.get("html"))
+    assert "&lt;img src=x" in shown and "<img" not in shown and "<a href" not in shown
+
+
+def test_the_desk_keeps_its_parcel_when_the_list_changes():
+    """FIX-13: a new reply moves another chat to the top. The open panel must not jump to that customer."""
+    from types import SimpleNamespace as Box
+    from streamlit.testing.v1 import AppTest
+    start(parcel("A1"))
+    start(parcel("A2", phone="9812345679"))
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
+    page.text_input[0].set_value("pw")
+    page.button[-1].click().run()
+    open_now = lambda: page.session_state["list_awb"]
+    before, other = open_now(), {"A1": "A2", "A2": "A1"}[open_now()]
+    app.customer_says(app.row("SELECT id FROM conversations WHERE awb=?", other)["id"], "I want to talk to a person")
+    page.run()
+    assert page.session_state["list_shown"][0] == other and open_now() == before and not page.exception
+    assert any(f"<h3>{before}</h3>" in x.proto.body for x in page.get("html"))
+
+    state = {"list": Box(selection=Box(rows=[1])), "list_shown": ["A1", "A2"]}
+    app.remember_pick(Box(session_state=state), "list")
+    assert state["list_awb"] == "A2"
+
+
+def test_the_bar_counts_every_contacted_parcel_once():
+    from types import SimpleNamespace as Box
+    made = []
+    kinds = [("resolved", "reattempt"), ("resolved", "rto"), ("with_team", None), ("open", None), ("opted_out", "opt_out"), (None, None)]
+    app.standing_bar(Box(html=made.append), [{"contacted_at": "x" if s else None, "status": s, "outcome": o} for s, o in kinds])
+    assert "Where the 5 contacted parcels stand" in made[0] and made[0].count("<b>1</b>") == 5
