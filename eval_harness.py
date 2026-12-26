@@ -15,7 +15,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
-os.environ["TMS_BASE_URL"] = "http://127.0.0.1:8901"
+os.environ["TMS_BASE_URL"] = "http://127.0.0.1:8903"
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "eval.db")
 
 import uvicorn  # noqa: E402
@@ -77,7 +77,7 @@ def main(path, use_ai=False, limit=None):
     app.now = lambda: MONDAY
     fake_tms.state.reset()
     fake_tms.state.today = MONDAY.date()
-    threading.Thread(target=uvicorn.Server(uvicorn.Config(fake_tms.server, port=8901, log_level="error")).run, daemon=True).start()
+    threading.Thread(target=uvicorn.Server(uvicorn.Config(fake_tms.server, port=8903, log_level="error")).run, daemon=True).start()
     time.sleep(1)
     app.RateLimiter.wait = lambda self: None                  # the fake TMS has no limit
     with open(path, encoding="utf-8") as f:

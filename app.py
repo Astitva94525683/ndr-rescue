@@ -63,6 +63,7 @@ HANDOVER_MINUTES = float(os.getenv("HANDOVER_MINUTES", "30"))
 POLL_SECONDS = float(os.getenv("POLL_SECONDS", "300"))
 AUTO_CONTACT = int(os.getenv("AUTO_CONTACT", "0"))    # chats to open by itself per poll
 TMS_WAIT_SECONDS = float(os.getenv("TMS_WAIT_SECONDS", "40"))  # longest wait inside one chat reply
+RETRY_PAUSE = 0.4                                     # first pause between TMS retries, doubles each time
 USD_TO_INR = float(os.getenv("USD_TO_INR", "90"))
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -236,7 +237,7 @@ class TMS:
         """One TMS call. Retries 5xx, 429 and lost replies, with longer and longer pauses."""
         headers = {"Idempotency-Key": idem_key} if idem_key else {}
         give_up_at = time.monotonic() + (wait or TMS_WAIT_SECONDS)
-        pause = 0.4
+        pause = RETRY_PAUSE
         while True:
             self.limiter.wait()
             try:
@@ -254,8 +255,8 @@ class TMS:
                 problem, next_pause = f"no answer ({type(e).__name__})", pause
             if time.monotonic() + next_pause > give_up_at:
                 raise TMSError(problem, retry=True)
-            time.sleep(next_pause + secrets.randbelow(200) / 1000)   # jitter
-            pause = min(pause * 2, 8)
+            time.sleep(next_pause * (1 + secrets.randbelow(50) / 100))   # jitter: up to 50% more
+            pause = min(pause * 2, RETRY_PAUSE * 20)
 
     # -- reads
     def ndr_page(self, page, status="open"):
@@ -421,6 +422,8 @@ WORDS = {   # what the customer says -> what it means
     "prepaid": any_of(r"(?:can i )?pay(?:ment)? online(?: instead)?|pay (?:it )?now|(?:i will |i'll )?pay (?:by|via|through|with|using) (?:upi|card|gpay|phonepe|paytm)|online (?:pay(?:ment)?|de ?doo?nga|de ?doo?ngi)|"
                       r"(?:send (?:me )?)?(?:a |the )?(?:(?:upi|payment|pay) )?link(?: (?:bhejo|bhej do|bhej dijiye|bhejiye|send karo|anuppunga))?|(?:abhi )?pay kar(?:ta|ti|unga|ungi|doonga|dunga|dungi)? ?(?:hoon|hu|hun)?|upi|prepaid|g ?pay|google pay|phone ?pe|paytm|net ?banking|credit card|debit card|online|"
                       r"ऑनलाइन (?:भुगतान|पेमेंट|पैसे)|ऑनलाइन|यूपीआई|(?:पेमेंट |भुगतान )?लिंक(?: भेज(?:िए| दो| दीजिए))?|प्रीपेड|ஆன்லைனில்|ஆன்லைன்|யுபிஐ|(?:பேமெண்ட் )?லிங்க்(?: அனுப்புங்க(?:ள்)?)?"),
+    "address_ok": any_of(r"(?:the |my |same )?(?:address|addr|pata) (?:is |hai |to |toh )?(?:already |only |bilkul |ekdum )?(?:right|correct|same|fine|ok|okay|sahi|theek|thik)(?: hi)?(?: hai| only)?|same address|"
+                         r"पता (?:तो )?(?:बिल्कुल )?(?:सही|ठीक)(?: ही)? है|முகவரி (?:சரி|சரியானது|சரியாகத்தான்)"),
     "address": any_of(r"address|addr|pata galat|pin ?code|landmark|पता|पिनकोड|पिन कोड|முகவரி|பின்கோடு|mugavari|mukavari|addressu"),
     "delivery": any_of(r"(?:i )?want it|deliver(?: it| again| karo| kar do| kardo)?|re-?deliver|send (?:it|again)|come(?: again)?|re-?attempt|chahiye|bhej ?(?:do|dena|dijiye|na)|"
                        r"aa ?ja(?:o|na|iye|yiye)|aa jaana|aana|le aa(?:o|na)|de (?:do|dena|jao|jana)|चाहिए|आ (?:जाइए|जाओ|जाना|सकते)|आइए|आना|भेज (?:दीजिए|दो|दें|देना)|भेजिए|दे (?:दीजिए|दो|देना|जाइए)|"
@@ -498,6 +501,9 @@ CITIES = {"Mumbai": "mumbai|bombay|मुंबई|மும்பை", "Delhi":
           "Lucknow": "lucknow|लखनऊ", "Patna": "patna|पटना", "Jaipur": "jaipur|जयपुर"}
 
 
+SMALL_TALK = any_of(r"ok|okay|na|please|pls|plz|thanks|thank|you|bhai|bhaiya|sir|madam|yaar|ji|anna|only|this|that|is|it|right|correct|hai|the")
+
+
 def split_address(text, asked=""):
     """
     Take the address out of a message, with patterns only (no AI).
@@ -512,8 +518,8 @@ def split_address(text, asked=""):
 
     # Pincode. The last one wins: "not 560001, it is 560038"
     pins = PIN_LABELLED.findall(rest) + [p for p in PIN_BARE.findall(rest) if context or len(p.replace(" ", "")) == 6]
-    if asked == "pincode" and not pins:
-        pins = re.findall(r"(?<!\d)\d{3,8}(?!\d)", rest)
+    if asked == "pincode" and (not pins or len(re.sub(r"\D", "", rest)) == 6):
+        pins = [p.strip() for p in re.findall(r"\d[\d ]{2,}", rest)]        # also "6000 42"
     if pins:
         found["pincode"] = max(pins, key=rest.rfind).replace(" ", "")
         for p in pins:
@@ -527,25 +533,33 @@ def split_address(text, asked=""):
         m = LANDMARK_FIRST.search(rest) or LANDMARK_LAST.search(rest)
         if m:
             place = TRAILING.sub("", next(g for g in m.groups() if g)).strip(" -:")
+            if re.search(r"\d", place) and len(place.split()) > 4:
+                place = " ".join(place.split()[-2:])       # no commas: "gali no 4 shiv mandir ke samne"
             if place and not re.fullmatch(r"(?:is |was )?(?:wrong|missing|needed|galat)", place, re.I):
                 found["landmark"] = place
-                rest = rest.replace(m.group(0), " [LANDMARK] ")
+                cut = rest.index(place, m.start())
+                rest = rest[:min(cut, m.end())] + " [LANDMARK] " + rest[m.end():] if m.re is LANDMARK_LAST else rest.replace(m.group(0), " [LANDMARK] ")
 
     # House and street: the sentence that looks most like an address
     if context:
         safe = re.sub(r"\b(no|h|st|rd|dr|apt|opp|flr|blk|bldg)\.\s*", r"\1 ", rest, flags=re.I)
         best, best_score = "", 0
         for sentence in re.split(r"[.!?।\n]+", safe):
-            body = LEAD_IN.sub("", re.sub(r"\[(?:PINCODE|LANDMARK|PHONE|EMAIL)\]", ",", sentence))
+            body = re.sub(r"\[(?:PINCODE|LANDMARK|PHONE|EMAIL)\]", ",", sentence)
+            body = LEAD_IN.sub("", re.sub(r"^.*\b(?:address|addr|pata)\s*(?:is|hai|:)\s+(?=.*[\d,])", "", body, flags=re.I))
             body = strip_day_words(body)
             for city, names in CITIES.items():
                 hit = re.search(rf"[\s,]*(?:{names})\s*[\s,\-]*$", body, re.I)
                 if hit:
                     body, found["city"] = body[:hit.start()], city
             body = re.sub(r"\s*,[\s,]*", ", ", re.sub(r"\s+", " ", body)).strip(" ,-:")
-            score = 2 * bool(re.search(r"\d", body)) + len(PLACE_WORDS.findall(body)) + ("," in body)
-            if score >= (1 if asked == "line1" else 2) and score > best_score and len(body) > 3:
-                best, best_score = TRAILING.sub("", body), score
+            places = len(PLACE_WORDS.findall(body))
+            score = 2 * bool(re.search(r"\d", body)) + 2 * places + ("," in body)
+            if (score >= 3 or (asked == "line1" and score >= 2)) and score > best_score and len(body) > 3:
+                parts = body.split(", ")
+                while len(parts) > 1 and not re.search(r"\d", parts[-1]) and not SMALL_TALK.sub("", parts[-1]).strip():
+                    parts.pop()                    # "..., okay na"
+                best, best_score = TRAILING.sub("", ", ".join(parts)), score
         if best:
             found["line1"] = best
             rest = replace_loose(safe, best, " [ADDRESS] ")
@@ -577,7 +591,7 @@ def replace_loose(text, piece, token):
 # -- 6b  Rules ---------------------------------------------------------------
 
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
-         "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False,
+         "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
          "thanks": False, "call_first": False, "question": "", "sure": False}
 
 
@@ -601,7 +615,7 @@ def read_rules(text):
         if take(pattern):
             seen["question"] = name
     keep_it = re.search(r"(?:do ?n'?o?t|mat|na) cancel|cancel (?:mat|na|nahi|nahin|nhi)\b|cancel pannaa?dh?inga|कैंसिल (?:मत|न)|रद्द (?:मत|न)", rest)
-    for name in ("promise", "received", "human", "not_ordered", "return", "prepaid", "address", "abusive"):
+    for name in ("promise", "received", "human", "not_ordered", "return", "prepaid", "address_ok", "address", "abusive"):
         seen[name] = take(WORDS[name])
     if seen["not_ordered"]:
         seen["return"] = True
@@ -686,6 +700,7 @@ wants: every action the customer clearly asks for now:
   delivery = bring the parcel (again); address_change = address or pincode is wrong or a new one is given;
   pay_online = pay by UPI, card or link instead of cash; return = cancel, refuse, or never ordered;
   stop_messages = never message me again; human = talk to a person.
+  address_correct = the address we have is right, nothing to change.
   A condition is not a request: "give me 10% off and I will take it" has asks=discount_or_refund and wants=[].
 not_ordered: true if they say they did not place this order.
 day: the day the customer wants the delivery, not a day in the past ("kal nahi tha, parso aana" is day_after_tomorrow).
@@ -701,7 +716,7 @@ AI_FORM = {
     "properties": {
         "language": {"type": "string", "enum": ["en", "hi", "hinglish", "ta"]},
         "answer": {"type": "string", "enum": ["yes", "no", "none"]},
-        "wants": {"type": "array", "items": {"type": "string", "enum": ["delivery", "address_change", "pay_online", "return", "stop_messages", "human"]}},
+        "wants": {"type": "array", "items": {"type": "string", "enum": ["delivery", "address_change", "address_correct", "pay_online", "return", "stop_messages", "human"]}},
         "not_ordered": {"type": "boolean"},
         "day": {"type": "string"},
         "slot": {"type": "string", "enum": ["morning", "afternoon", "evening", "any", "none"]},
@@ -759,7 +774,7 @@ def form_to_seen(form, rules):
             "yes": form.get("answer") == "yes", "no": form.get("answer") == "no",
             "day": day if day and day != "none" and to_date(day) else "",
             "slot": form.get("slot") if form.get("slot") in SLOTS + ["any"] else "",
-            "delivery": "delivery" in wants, "address": "address_change" in wants,
+            "delivery": "delivery" in wants, "address": "address_change" in wants, "address_ok": "address_correct" in wants,
             "prepaid": "pay_online" in wants, "return": "return" in wants, "human": "human" in wants,
             "stop": "stop_messages" in wants or rules["stop"],        # either one is enough for STOP
             "not_ordered": form.get("not_ordered") is True, "abusive": form.get("abusive") is True,
@@ -1129,6 +1144,11 @@ def decide(conv, ship, seen):
         add_event(ship["awb"], "closed_politely", "abusive message")
         set_outcome(ship, "closed_politely")
         return [say("abuse_close")]
+    if conv["stage"] == "confirm" and seen["no"] and "address" in d["want"]:
+        conv["stage"], d["asked"] = "collect", "line1"     # something in the address is wrong: take it again
+        for key in ("line1", "landmark", "pincode", "city", "landmark_asked"):
+            d.pop(key, None)
+        return [say("ask_change"), say("ask_line1")]
     if conv["stage"] == "confirm" and seen["no"]:
         conv["stage"], d["want"], d["asked"] = "collect", [], "choose"
         for key in ("day", "slot"):
@@ -1155,7 +1175,7 @@ def new_details(d, seen):
 
 
 def is_useful(seen):
-    return bool(seen["yes"] or seen["no"] or seen["delivery"] or seen["address"] or seen["day"] or seen["slot"] or "landmark" in seen)
+    return bool(seen["yes"] or seen["no"] or seen["delivery"] or seen["address"] or seen["address_ok"] or seen["day"] or seen["slot"] or "landmark" in seen)
 
 
 def update_draft(conv, ship, seen):
@@ -1163,9 +1183,9 @@ def update_draft(conv, ship, seen):
     want, done = set(d.get("want", [])), d.get("done", [])
     if seen["return"]:
         want, d["not_ordered"] = {"rto"}, seen["not_ordered"]
-    elif seen["day"] or seen["slot"] or seen["delivery"] or seen["prepaid"] or seen["address"] or any(k in seen for k in ("line1", "pincode")):
+    elif seen["day"] or seen["slot"] or seen["delivery"] or seen["prepaid"] or seen["address"] or seen["address_ok"] or any(k in seen for k in ("line1", "pincode")):
         want.discard("rto")                            # the latest wish wins
-        if seen["day"] or seen["slot"] or (seen["delivery"] and "reattempt" not in done):
+        if seen["day"] or seen["slot"] or ((seen["delivery"] or seen["address_ok"]) and "reattempt" not in done):
             want.add("reattempt")
         if seen["prepaid"] and "prepaid" not in done:
             want.add("prepaid")
@@ -1186,6 +1206,9 @@ def update_draft(conv, ship, seen):
             d[key] = seen[key]
     if "pincode" in seen or "line1" in seen:
         d.pop("pincode_ok", None)
+    if seen["address_ok"]:
+        d["address_asked"] = True                      # the customer checked it, so we don't ask again
+        want.discard("address")
     if seen["call_first"]:
         d["call_first"] = True
     d["want"] = [a for a in ORDER if a in want]
@@ -1569,10 +1592,90 @@ def desk_says(conversation_id, text):
 
 
 # ---------------------------------------------------------------------------
+# 11  Background worker: polls the TMS, retries writes, sends reminders
+# ---------------------------------------------------------------------------
+
+_stop, _open_lock = threading.Event(), threading.Lock()
+
+
+def open_chat_once(awb):
+    """The webhook and the poll can both bring the same parcel. Only the first one opens a chat."""
+    with _open_lock:
+        ship = row("SELECT * FROM shipments WHERE awb=?", awb)
+        chat = row("SELECT id FROM conversations WHERE awb=?", awb)
+        return chat["id"] if chat else start_chat(ship)[0]
+
+
+def sync_ndrs():
+    """Read every open NDR, page by page. The webhook sometimes drops events, the poll does not."""
+    tenant_id, page, count = tenant_for(TMS_API_KEY), 1, 0
+    while page and not _stop.is_set():
+        data = tms_for(tenant_id).ndr_page(page)
+        for n in items_of(data):
+            save_shipment(n, tenant_id)
+            count += 1
+        page = data.get("next_page")
+        _stop.wait(3)                      # at most 20 pages a minute: the rest of the limit is for chats
+    log.info("poll: %s open NDRs", count)
+    new = rows("""SELECT awb FROM shipments s WHERE tenant_id=? AND outcome IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.awb=s.awb)
+                  ORDER BY attempted_at DESC LIMIT ?""", tenant_id, AUTO_CONTACT)
+    for s in new:
+        open_chat_once(s["awb"])
+
+
+def retry_writes():
+    """Writes that are still waiting because the TMS was down. Same key as before, so never double."""
+    for w in rows("SELECT * FROM writes WHERE status='waiting' ORDER BY created_at"):
+        with chat_lock(w["conversation_id"]):
+            status, reason = send_write(w["idem_key"], wait=15)
+            if status == "waiting":
+                return                     # the TMS is still down, try all of them later
+            conv, ship = load_chat(w["conversation_id"])
+            if not conv or w["action"] == "opt_out" or has_opted_out(ship["phone"]):
+                continue
+            if status == "done":
+                lines = done_lines(w["action"], conv["draft"], conv["lang"], ship)
+                if not row("SELECT 1 FROM writes WHERE conversation_id=? AND status='waiting'", conv["id"]):
+                    conv["status"] = "resolved"
+            else:
+                conv["draft"]["done"] = [a for a in conv["draft"].get("done", []) if a != w["action"]]
+                conv["draft"]["want"] = [w["action"]]
+                lines = after_refusal(conv, ship, w["action"], reason)
+            add_message(conv, "agent", "\n".join(lines))
+            save_chat(conv)
+
+
+def worker():
+    run("UPDATE writes SET status='waiting' WHERE status='sending'")   # claimed when the server stopped
+    next_poll = 0
+    while not _stop.wait(10):
+        jobs = [retry_writes, send_reminders]
+        if TMS_API_KEY and time.monotonic() >= next_poll:
+            jobs.append(sync_ndrs)
+            next_poll = time.monotonic() + POLL_SECONDS
+        for job in jobs:
+            try:
+                job()
+            except Exception as e:         # one bad job must not stop the others
+                log.error("worker: %s failed: %s: %s", job.__name__, type(e).__name__, e)
+
+
+def register_webhook():
+    if TMS_API_KEY and PUBLIC_URL and WEBHOOK_TOKEN:
+        url = f"{PUBLIC_URL.rstrip('/')}/api/webhooks/tms/{WEBHOOK_TOKEN}"
+        try:
+            tms_for(tenant_for(TMS_API_KEY)).call("POST", "/v1/webhooks", {"url": url}, idem_key=phone_hash(url))
+            log.info("webhook registered")
+        except TMSError as e:
+            log.warning("webhook not registered, the poll still works: %s", e)
+
+
+# ---------------------------------------------------------------------------
 # 12  API: test endpoints and webhook
 # ---------------------------------------------------------------------------
 
-api = FastAPI(title="NDR Rescue", docs_url=None, redoc_url=None, openapi_url=None)
+api = FastAPI()
 
 
 class NewChat(BaseModel):
@@ -1613,6 +1716,304 @@ def eval_message(conversation_id: str, message: NewMessage):
     return {"messages": [{"text": m} for m in customer_says(conversation_id, message.text)]}
 
 
+@api.post("/api/webhooks/tms/{token}")
+def tms_webhook(token: str, event: dict):
+    """
+    ndr.created events. We take only the AWB from the event and read the rest from the TMS,
+    so a fake event can't put wrong data into our list.
+    """
+    if not WEBHOOK_TOKEN or not secrets.compare_digest(token, WEBHOOK_TOKEN):
+        raise HTTPException(404, "Not found")
+    awb = str(event.get("awb") or (event.get("data") or event.get("ndr") or {}).get("awb") or "")
+
+    def fetch():
+        try:
+            tenant_id = tenant_for(TMS_API_KEY)
+            ndr = tms_for(tenant_id).ndr(awb)
+            if ndr:
+                save_shipment(ndr, tenant_id)
+                open_chat_once(awb)
+        except TMSError as e:
+            log.warning("webhook for %s failed, the poll will bring it: %s", awb, e)
+
+    if awb:
+        threading.Thread(target=fetch, daemon=True).start()    # answer the TMS at once
+    return {"ok": True}
+
+
 @api.get("/api/health")
 def health():
     return {"ok": True, "ai": bool(GEMINI_API_KEY)}
+
+
+# ---------------------------------------------------------------------------
+# 13  Screens: customer chat and ops console (Streamlit)
+# ---------------------------------------------------------------------------
+
+STATUS = {None: "Not contacted", "open": "Waiting for customer", "saving": "Saving to TMS", "resolved": "Resolved",
+          "with_team": "Needs the team", "opted_out": "Opted out", "closed": "Closed politely"}
+REASON = {"CUSTOMER_NOT_REACHABLE": "Not reachable", "ADDRESS_ISSUE": "Address issue", "FUTURE_DELIVERY_REQUESTED": "Later delivery",
+          "CUSTOMER_REFUSED": "Refused", "COD_NOT_READY": "Cash not ready"}
+OUTCOME = {None: "", "reattempt": "Delivery booked", "address": "Address fixed", "prepaid": "Switched to prepaid", "rto": "Return confirmed",
+           "opt_out": "Opted out", "no_reply": "No reply", "closed_politely": "Closed politely"}
+LANGUAGE = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish", "ta": "Tamil", None: "Not known"}
+
+LIST_SQL = """
+SELECT s.awb, s.brand, s.reason, s.city, s.outcome, s.attempted_at, s.resolved_at, s.tenant_id, s.name,
+       c.id AS chat, c.status, c.human, c.created_at AS contacted_at, COALESCE(c.lang, s.lang) AS lang
+FROM shipments s
+LEFT JOIN conversations c ON c.rowid = (SELECT MAX(rowid) FROM conversations WHERE awb = s.awb)
+ORDER BY COALESCE(c.waiting_since, '') DESC, s.attempted_at DESC"""
+
+
+def numbers(shipments):
+    """The figures on top of the console, all counted from the same rows as the list."""
+    contacted = [s for s in shipments if s["contacted_at"] and s["status"] is not None]
+    resolved = [s for s in contacted if s["outcome"] in RESCUED + ("rto",)]
+    rescued = [s for s in contacted if s["outcome"] in RESCUED]
+    minutes = [(datetime.fromisoformat(s["resolved_at"]) - datetime.fromisoformat(s["contacted_at"])).total_seconds() / 60
+               for s in resolved if s["resolved_at"]]
+    chats = {s["chat"] for s in contacted}
+    usd = sum(c["usd"] for c in rows("SELECT conversation_id, SUM(usd) usd FROM ai_calls GROUP BY 1") if c["conversation_id"] in chats)
+    return {"contacted": len(contacted), "resolved": len(resolved), "rescued": len(rescued),
+            "rescued_pct": 100 * len(rescued) / len(contacted) if contacted else 0,
+            "median_minutes": statistics.median(minutes) if minutes else None,
+            "rto": sum(s["outcome"] == "rto" for s in contacted), "with_team": sum(s["status"] == "with_team" for s in contacted),
+            "opted_out": sum(s["status"] == "opted_out" for s in contacted),
+            "inr_per_rescue": usd * USD_TO_INR / len(rescued) if rescued else None}
+
+
+def screens():
+    """Streamlit runs this function again on every click."""
+    import streamlit as st
+    st.set_page_config("NDR Rescue", "📦", layout="wide" if st.session_state.get("desk") and "chat" not in st.query_params else "centered")
+    if "chat" in st.query_params:
+        customer_screen(st, st.query_params["chat"])
+    elif st.session_state.get("desk"):
+        console_screen(st)
+    else:
+        home_screen(st)
+
+
+def bubbles(st, chat_id, for_desk=False):
+    who = {"customer": ("user", "👤"), "agent": ("assistant", "🤖"), "desk": ("assistant", "🧑‍💼")}
+    for m in rows("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", chat_id):
+        role, icon = who[m["sender"]]
+        with st.chat_message(role, avatar=icon):
+            st.text(m["text"])               # plain text: a customer can't put links or HTML on the desk's screen
+            if for_desk:
+                st.caption(f"{m['sender']} · {m['at'][11:16]}")
+
+
+def home_screen(st):
+    st.title("📦 NDR Rescue")
+    st.write("A chat agent for Dellivery. When a cash-on-delivery parcel could not be delivered, it writes to the customer "
+             "in English, Hindi, Hinglish or Tamil, fixes the problem, and saves the result in the courier's system.")
+    left, right = st.columns(2)
+    with left.container(border=True):
+        st.subheader("Try it as a customer")
+        st.caption("Creates a new test parcel in the practice TMS and opens its chat.")
+        reason = st.selectbox("Why did the delivery fail?", list(REASON), format_func=REASON.get)
+        language = st.selectbox("Language of the first message", ["en", "hi", "ta"], format_func=LANGUAGE.get)
+        if st.button("Start the chat", type="primary", disabled=not TMS_API_KEY):
+            with st.spinner("Asking the TMS for a test parcel..."):
+                try:
+                    st.query_params["chat"] = new_test_parcel(reason, language)
+                    st.rerun()
+                except TMSError as e:
+                    st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
+    with right.container(border=True):
+        st.subheader("Ops console")
+        with st.form("login"):
+            password = st.text_input("Password", type="password")
+            if st.form_submit_button("Log in"):
+                if OPS_PASSWORD and secrets.compare_digest(password.encode(), OPS_PASSWORD.encode()):
+                    st.session_state.desk = True
+                    st.rerun()
+                time.sleep(1)                # slows down guessing
+                st.error("Wrong password.")
+
+
+def new_test_parcel(reason, language):
+    tenant_id = tenant_for(TMS_API_KEY)
+    tms = tms_for(tenant_id)
+    made = tms.call("POST", "/v1/sandbox/ndr", {"reason_code": reason, "language": language, "customer_name": "Test Customer"},
+                    idem_key=secrets.token_hex(8))
+    made = made.get("data") or made.get("ndr") or made
+    ship = save_shipment(made if made.get("customer") else tms.ndr(made["awb"]), tenant_id)
+    return open_chat_once(ship["awb"])
+
+
+def customer_screen(st, chat_id):
+    conv, ship = load_chat(chat_id)
+    if not conv:
+        st.error("This chat does not exist.")
+        return
+    st.subheader(f"📦 Dellivery · your {ship['brand']} order")
+
+    @st.fragment(run_every=4)                # shows reminders and messages of the desk without a reload
+    def live():
+        bubbles(st, chat_id)
+
+    live()
+    text = st.chat_input("Type a message in any language", max_chars=1000)
+    if text:
+        with st.spinner("Dellivery is typing..."):
+            customer_says(chat_id, text)
+        st.rerun()
+
+
+def console_screen(st):
+    head, out = st.columns([6, 1])
+    head.title("NDR desk")
+    if out.button("Log out"):
+        st.session_state.clear()
+        st.rerun()
+
+    everything = rows(LIST_SQL)
+    pilot = tenant_for(TMS_API_KEY) if TMS_API_KEY else ""
+    with st.sidebar:
+        st.header("Filters")
+        source = st.radio("Parcels", ["All", "Pilot list", "Automated tests"], horizontal=True)
+        status = st.multiselect("Status", list(STATUS), format_func=STATUS.get, placeholder="All")
+        reason = st.multiselect("Failure reason", list(REASON), format_func=REASON.get, placeholder="All")
+        lang = st.multiselect("Language", list(LANGUAGE), format_func=LANGUAGE.get, placeholder="All")
+        brand = st.multiselect("Brand", sorted({s["brand"] or "" for s in everything}), placeholder="All")
+        city = st.multiselect("City", sorted({s["city"] or "" for s in everything}), placeholder="All")
+        search = st.text_input("Tracking number (AWB)")
+    chosen = [s for s in everything
+              if (source == "All" or (s["tenant_id"] == pilot) == (source == "Pilot list"))
+              and (not status or s["status"] in status) and (not reason or s["reason"] in reason) and (not lang or s["lang"] in lang)
+              and (not brand or s["brand"] in brand) and (not city or s["city"] in city) and search.strip().lower() in s["awb"].lower()]
+
+    n = numbers(chosen)
+    cells = st.columns(8)
+    for cell, (label, value) in zip(cells, [
+            ("Failed deliveries", len(chosen)), ("Contacted", n["contacted"]), ("Resolved", n["resolved"]),
+            ("Rescued", f"{n['rescued_pct']:.0f}%" if n["contacted"] else "-"),
+            ("Median time to resolve", "-" if n["median_minutes"] is None else f"{n['median_minutes']:.0f} min"),
+            ("Needs the team", n["with_team"]), ("Opted out", n["opted_out"]),
+            ("AI cost per rescue", "-" if n["inr_per_rescue"] is None else f"₹{n['inr_per_rescue']:.2f}")]):
+        cell.metric(label, value)
+    st.caption("Rescued = contacted parcels with a booked delivery, a fixed address or a switch to prepaid. Numbers follow the filters.")
+
+    live_tab, reason_tab, write_tab = st.tabs(["Live list", "Results by reason", "TMS writes"])
+    with live_tab:
+        left, right = st.columns([3, 2])
+        with left:
+            table = [{"AWB": s["awb"], "Status": STATUS[s["status"]] + (" (person)" if s["human"] else ""), "Result": OUTCOME.get(s["outcome"], s["outcome"]),
+                      "Reason": REASON.get(s["reason"], s["reason"]), "Language": LANGUAGE.get(s["lang"], s["lang"]), "Brand": s["brand"], "City": s["city"],
+                      "Failed at": (s["attempted_at"] or "")[:16].replace("T", " ")} for s in chosen]
+            picked = st.dataframe(table, hide_index=True, height=560, on_select="rerun", selection_mode="single-row", key="list")
+            if st.button("Refresh"):
+                st.rerun()
+        with right:
+            index = picked.selection.rows
+            if index and index[0] < len(chosen):
+                parcel_panel(st, chosen[index[0]]["awb"])
+            else:
+                st.info("Pick a parcel in the list to see its chat and timeline.")
+    with reason_tab:
+        table = []
+        for key, label in REASON.items():
+            r = numbers([s for s in chosen if s["reason"] == key])
+            table.append({"Failure reason": label, "Contacted": r["contacted"], "Resolved": r["resolved"], "Rescued": r["rescued"],
+                          "Rescued %": r["rescued_pct"], "Returns": r["rto"], "Needs the team": r["with_team"]})
+        st.dataframe(table, hide_index=True, column_config={"Rescued %": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f%%")})
+    with write_tab:
+        st.caption("Every change sent to the TMS, once per key. \"waiting\" = the TMS was down, the app keeps trying with the same key.")
+        st.dataframe(rows("SELECT created_at, awb, action, status, tries, error, idem_key FROM writes ORDER BY created_at DESC LIMIT 200"), hide_index=True)
+
+
+def parcel_panel(st, awb):
+    ship = row("SELECT * FROM shipments WHERE awb=?", awb)
+    chat = row("SELECT * FROM conversations WHERE awb=? ORDER BY rowid DESC LIMIT 1", awb)
+    st.subheader(awb)
+    st.caption(f"{ship['brand']} · {ship['item']} · ₹{ship['cod_amount'] or 0:g} {ship['payment_mode']} · attempt {ship['attempt_no']} · "
+               f"courier: \"{ship['remark']}\" · {ship['name']}, {str(ship['phone'])[:2]}XXXXXX{str(ship['phone'])[-2:]}")
+    if not chat:
+        if st.button("Contact this customer", type="primary"):
+            open_chat_once(awb)
+            st.rerun()
+        return
+    chat_tab, time_tab, act_tab = st.tabs(["Chat", "Timeline", "Act for the customer"])
+    with chat_tab:
+        human = bool(chat["human"])
+        if chat["status"] != "opted_out" and st.button("Give back to the agent" if human else "Take over this chat", type="secondary" if human else "primary"):
+            take_over(chat["id"], not human)
+            st.rerun()
+
+        @st.fragment(run_every=4)
+        def live():
+            with st.container(height=400):
+                bubbles(st, chat["id"], for_desk=True)
+
+        live()
+        if human:
+            text = st.chat_input("Write to the customer")
+            if text:
+                problem = desk_says(chat["id"], text)
+                st.error(problem) if problem else st.rerun()
+        st.page_link(f"{PUBLIC_URL or ''}/?chat={chat['id']}" if PUBLIC_URL else f"http://localhost:8000/?chat={chat['id']}", label="Open the customer's view", icon="📱")
+    with time_tab:
+        for e in rows("SELECT * FROM events WHERE awb=? ORDER BY id DESC", awb):
+            st.markdown(f"**{e['kind'].replace('_', ' ')}** · {e['at'][:16].replace('T', ' ')}")
+            if e["detail"]:
+                st.caption(e["detail"])
+    with act_tab:
+        desk_actions(st, ship, chat)
+
+
+def desk_actions(st, ship, chat):
+    """The desk uses the same write_back() as the agent, so the same safety rules hold."""
+    action = st.selectbox("Action", ["reattempt", "address", "prepaid", "rto"], format_func=OUTCOME.get)
+    with st.form("act"):
+        d = {}
+        if action == "reattempt":
+            d["day"] = st.selectbox("Day", open_days(), format_func=lambda x: day_name(x, "en")).isoformat()
+            d["slot"] = st.selectbox("Slot", SLOTS)
+        if action == "address":
+            d = {k: st.text_input(label, ship[k] or "") for k, label in (("line1", "House, street, area"), ("landmark", "Landmark"), ("city", "City"), ("pincode", "Pincode"))}
+        if st.form_submit_button("Save to the TMS"):
+            if action == "reattempt" and not slot_open(date.fromisoformat(d["day"]), d["slot"]):
+                st.error("That slot is already over today.")
+                return
+            status, reason = write_back(ship, chat["id"], action, body_for(action, ship, d))
+            add_event(ship["awb"], "desk_action", f"{OUTCOME[action]}: {status} {reason}")
+            if status == "done":
+                run("UPDATE conversations SET status='resolved' WHERE id=?", chat["id"])
+                st.success("Saved in the TMS.")
+            else:
+                st.warning("The TMS is slow. It is saved here and will be sent." if status == "waiting" else f"The TMS said no: {reason}")
+
+
+# ---------------------------------------------------------------------------
+# Start: one web server for everything.   uvicorn app:server --port 8000
+# ---------------------------------------------------------------------------
+
+def make_server():
+    import streamlit as st
+    pages = st.App(screens)
+
+    @asynccontextmanager
+    async def life(app):
+        setup_logging()
+        db()
+        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=register_webhook, daemon=True).start()
+        async with pages.lifespan()(app):
+            yield
+        _stop.set()
+
+    web = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
+    web.include_router(api.router)
+    web.mount("/", pages)
+    return web
+
+
+def __getattr__(name):
+    """`app.server` is built only when a web server asks for it, so tests don't start Streamlit."""
+    if name == "server":
+        globals()["server"] = make_server()
+        return globals()["server"]
+    raise AttributeError(name)
