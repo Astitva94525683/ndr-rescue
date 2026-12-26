@@ -733,6 +733,33 @@ def test_not_today_but_tomorrow_is_not_a_return(words, day):
     assert "return the parcel" in say(chat, "cancel it, not today and not tomorrow")
 
 
+@pytest.mark.parametrize("words, day, slot", [
+    ("mujhe kal shaam ko chahiye, somvaar nahi", "tomorrow", "evening"), ("mujhe kal shaam ko chahiye somvaar nahi", "tomorrow", "evening"), ("I want it tomorrow evening, not Monday", "tomorrow", "evening"),
+    ("मुझे कल शाम को चाहिए, सोमवार नहीं", "tomorrow", "evening"), ("நாளை மாலை வேண்டும், திங்கள் வேண்டாம்", "tomorrow", "evening"), ("tuesday subah lana, budhvaar mat lana", "tuesday", "morning"),
+    ("Tuesday is fine, Monday is not possible", "tuesday", ""), ("monday not possible come on tuesday evening", "tuesday", "evening"), ("I am not at home on Monday, come Tuesday", "tuesday", ""),
+    ("aaj mat lao kal lao", "tomorrow", ""), ("kal nahi, parso aana", "day_after_tomorrow", ""), ("not monday morning, monday evening", "monday", "evening"), ("kal shaam nahi subah", "tomorrow", "morning"),
+    ("in the evening, not morning", "", "evening"), ("30 dec evening, not 31 dec", "2026-12-30", "evening"), ("nahi, parso subah", "day_after_tomorrow", "morning"), ("not today, not tomorrow", "", "")])
+def test_not_belongs_to_its_own_day(words, day, slot):
+    seen = app.read_rules(words)
+    assert (seen["day"], seen["slot"], seen["return"]) == (day, slot, False)
+
+
+@pytest.mark.parametrize("lang, first, words, sunday, monday, tuesday", [
+    ("en", "Monday evening", "I want it tomorrow evening, not Monday", "don't deliver on Sundays", "Monday", "Tuesday"),
+    ("hi", "somvaar shaam ko laana", "mujhe kal shaam ko chahiye, somvaar nahi", "Sunday ko delivery nahi", "Somvaar|Mon", "Mangalvaar|Tue"),
+    ("hi", "सोमवार शाम", "मुझे कल शाम को चाहिए, सोमवार नहीं", "रविवार", "सोमवार", "मंगलवार"),
+    ("ta", "திங்கள் மாலை", "நாளை மாலை வேண்டும், திங்கள் வேண்டாம்", "ஞாயிற்று", "திங்கள்", "செவ்வாய்")])
+def test_a_refused_day_is_not_offered(monkeypatch, lang, first, words, sunday, monday, tuesday):
+    set_today(monkeypatch, SATURDAY)                                       # so tomorrow is a Sunday
+    awb, chat = ringing(lang, "2026-12-28")
+    call(chat, "answer")
+    call(chat, "said", first)
+    reply = call(chat, "said", words)["say"]
+    assert sunday in reply and re.search(tuesday, reply) and not re.search(monday, reply), reply
+    assert "28" not in call(chat, "said", "what is todays date")["say"].split("26", 1)[1]                 # still not, one question later
+    assert "28" in call(chat, "said", "Monday evening")["say"] and plan(awb)[2] == "planned"               # unless the customer names it again
+
+
 @pytest.mark.parametrize("now_in, words, then", [
     ("en", "parso chaiye mujhe", "hinglish"), ("en", "परसों चाहिए", "hi"), ("en", "நாளை மாலை", "ta"), ("hi", "not today friday", "en"), ("hinglish", "what is todays date", "en"),
     ("hi", "yes", "hi"), ("hi", "Monday evening", "hi"), ("ta", "OK", "ta"), ("en", "kal", "en"), ("hi", "मुझे Monday evening चाहिए", "hi"), ("en", "Shanti Nagar", "en")])

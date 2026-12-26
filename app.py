@@ -431,6 +431,13 @@ NOT_THAT_DAY = re.compile(r"(?<!why )\b(?:not|never|cannot|mat|" + CANT + r")\b(
 # FIX-09: "aaj nahi chahiye, kal subah" (I don't want it today, tomorrow morning) was read as "send it back".
 # Who names another day still wants the parcel, unless one of these words is there
 FINAL_NO = re.compile(r"cancel|return|\bback\b|wapa?s|vaapa?s|any ?more|no longer|वापस|रद्द|कैंसिल|திருப்பி|ரத்து|கேன்சல்|thiruppi")
+# FIX-10: "mujhe kal shaam ko chahiye, somvaar nahi" (tomorrow evening, not Monday) took Monday, the last day in
+# the sentence. With two days or two times in a message, refused_words() finds out which one the "not" belongs to.
+NOT_BEFORE = re.compile(r"(?<!why )\b(?:not|never|cannot|" + CANT + r")\b(?! you)(?![^.,]{0,15}(?:cancel|return|problem|forget))")     # "not Monday"
+NOT_AFTER = re.compile(r"\b(?:nah?i+n?|nhi|(?<!cancel )mat|vendaa?m|illai?|mudiyaa?dh?u)\b|नहीं|नही|(?<!कैंसिल )मत(?!लब)|வேண்டாம்|இல்லை|முடியாது")          # "somvaar nahi"
+NOT_FITTING = re.compile(r"\W*(?:be )?(?:possible|available|free|fine|good|ok|okay|convenient|suitable|work)\b")                  # "Monday is not possible"
+NEW_CLAUSE = re.compile(r"[.,;:!?।\n]|\b(?:but|lekin|par|magar|only)\b|लेकिन|मगर|ஆனால்")
+BRING = re.compile(r"\b(?:come|bring|deliver|send|la+o|la+na|aa+na|aao|aa jao|bhej\w*)\b|आना|आओ|आइए|लाओ|लाना|लाइए|வாங்க|வாருங்கள்|கொண்டு")
 # "Will you be there?" can be a no without the word no
 CANT_COME = any_of(r"re-?schedule\w*|postpone\w*|(?:some |any )?other (?:day|time)|another (?:day|time)|different (?:day|time)|not (?:be )?(?:there|home|at home|available|free|possible)|"
                    r"wo ?n'?t be (?:there|home|at home|available|free)|out of (?:town|station)|travelling|traveling|busy|(?:kisi )?(?:aur|doosre|dusre) (?:din|time|samay)|ghar (?:pe|par) nah?i+n?|"
@@ -717,7 +724,7 @@ def date_question(text):
 
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
          "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
-         "thanks": False, "call_first": False, "question": "", "about": [], "sure": False}
+         "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "sure": False}
 
 
 def read_rules(text):
@@ -771,11 +778,18 @@ def read_rules(text):
     days += day_words
     rest = CLOCK.sub(" ", in_order(SLOT_WORDS, rest)[1])
     slots = [s for s in dict.fromkeys(slots) if s != "any"] or slots[:1]
+    not_days, not_slots = refused_words(text.translate(DIGITS).lower())
+    several, two_times = len(set(days)) > 1, len(slots) > 1
+    if several:
+        days = [d for d in days if d not in not_days]
+    if two_times or not_days:
+        slots = [s for s in slots if s not in not_slots]
+    seen["not_days"] = sorted(not_days)
     seen["day"], seen["slot"] = (days or [""])[-1], (slots or [""])[-1]
-    if len(days) > 1 and not seen["not_ordered"] and not FINAL_NO.search(text.lower()):
+    if several and not seen["not_ordered"] and not FINAL_NO.search(text.lower()):
         seen["return"] = False
-    refused = len(days) == 1 and len(slots) < 2 and bool(NOT_THAT_DAY.search(marked))
-    if refused:
+    refused = not days if several else len(days) == 1 and not two_times and bool(NOT_THAT_DAY.search(marked))
+    if refused and not several:
         seen["day"] = seen["slot"] = ""
         if not seen["not_ordered"]:          # "நாளை வேண்டாம்", "kal nahi chahiye": not on that day, but still wanted
             seen["return"] = bool(WORDS["return"].search(NOT_THAT_DAY.sub(" ", marked)))
@@ -803,6 +817,39 @@ def in_order(patterns, text):
             found.append((m.start(), name))
         text = pattern.sub(lambda m: " " * len(m.group()), text)     # same length, so positions stay right
     return list(dict.fromkeys(name for _, name in sorted(found))), text
+
+
+def refused_words(text):
+    """The days and the times of day that the customer does NOT want, as two sets of names."""
+    found, rest = [], text                             # everything that matters, with its position: (start, end, kind, name)
+    dates = [(MONTH_DATE, lambda m: date_from_words(m[1] or m[4], m[2] or m[3])), (DAY_NUMBER, lambda m: date_from_words(m[1], None))]
+    words = [("day", p, f) for p, f in dates] + [(kind, p, lambda m, name=name: name) for kind, table in (("day", DAY_WORDS), ("slot", SLOT_WORDS)) for name, p in table]
+    for kind, pattern, name_of in words + [("not before", NOT_BEFORE, None), ("not after", NOT_AFTER, None), ("clause", NEW_CLAUSE, None)]:
+        found += [(m.start(), m.end(), kind, name_of(m) if name_of else "") for m in pattern.finditer(rest)]
+        rest = pattern.sub(lambda m: " " * len(m.group()), rest)          # same length, so positions stay right
+    found.sort()
+    refused = set()
+    for i, (start, end, kind, _) in enumerate(found):
+        if not kind.startswith("not"):
+            continue
+        left, right = [], []                           # the day and time right before and right after the "not", in the same clause
+        for j in range(i - 1, -1, -1):
+            if found[j][2] not in ("day", "slot") or (left and (found[j][2] == "slot" or found[left[-1]][2] == "day")):
+                break
+            left.append(j)
+        for j in range(i + 1, len(found)):
+            if found[j][2] not in ("day", "slot") or (right and (found[j][2] == "day" or found[right[-1]][2] == "slot")):
+                break
+            right.append(j)
+        if left and right and (NOT_FITTING.match(rest, end) or BRING.search(text[end:found[right[0]][0]])):
+            right = []                                 # "Monday is not possible, come on Tuesday"
+        target = left if kind == "not after" else right or left
+        after = next((f[2] for j, f in enumerate(found) if j > max([i, *target]) and f[2] in ("day", "slot")), "")
+        if after == "slot":                            # "kal shaam nahi, subah": another time, but the same day
+            target = [j for j in target if found[j][2] == "slot"]
+        refused.update(target)
+    wanted = {f[3] for j, f in enumerate(found) if j not in refused}
+    return tuple({found[j][3] for j in refused if found[j][2] == kind} - wanted for kind in ("day", "slot"))
 
 
 def slot_from_clock(hour, unit):
@@ -846,7 +893,8 @@ wants: every action the customer clearly asks for now:
   address_correct = the address we have is right, nothing to change.
   A condition is not a request: "give me 10% off and I will take it" has asks=discount_or_refund and wants=[].
 not_ordered: true if they say they did not place this order.
-day: the day the customer wants the delivery, not a day in the past ("kal nahi tha, parso aana" is day_after_tomorrow).
+day: the day the customer wants the delivery, not a day in the past ("kal nahi tha, parso aana" is day_after_tomorrow)
+  and not a day they refuse ("kal shaam ko, somvaar nahi" is tomorrow).
   Use today, tomorrow, day_after_tomorrow, in_3_days, a weekday name, a date as YYYY-MM-DD, later (more than 3 days away), or none.
 slot: morning (before 12), afternoon (12 to 4), evening (after 4), any, or none.
 asks: amount (how much to pay), item (what is in the parcel), status (where is it), who_are_you (person, bot or scam),
@@ -940,7 +988,7 @@ def form_to_seen(form, rules):
             "call_first": form.get("call_first") is True,
             "promise": asks == "discount_or_refund",
             "question": asks if asks in FAQ + ("received", "other") else "",
-            "thanks": rules["thanks"]}
+            "not_days": rules["not_days"], "thanks": rules["thanks"]}
 
 
 def read_message(text, conv, ship):
@@ -1302,13 +1350,19 @@ def slot_name(slot, lang):
     return SLOT_NAMES[lang][SLOTS.index(slot)]
 
 
+def days_to_offer(ship):
+    """Days with room, without the ones that this customer has just refused (if any other is left)."""
+    days = days_with_room(ship)
+    return [d for d in days if d.isoformat() not in ship.get("refused_days", [])] or days
+
+
 def t(key, lang, ship, **extra):
     """One sentence in the customer's language."""
     draft_day = extra.pop("on", None)
     values = {"name": (ship["name"] or "").split(" ")[0], "brand": ship["brand"], "item": ship["item"],
               "amount": f"{ship['cod_amount'] or 0:g}", "line1": ship["line1"], "city": ship["city"], "pincode": ship["pincode"],
               "awb": ship["awb"], "mode": PAY_MODE["COD" if ship["payment_mode"] == "COD" else "PREPAID"][lang],
-              "days": ", ".join(day_name(d, lang, short=True) for d in days_with_room(ship))}
+              "days": ", ".join(day_name(d, lang, short=True) for d in days_to_offer(ship))}
     if draft_day:
         values["day"] = day_name(date.fromisoformat(draft_day), lang)
         values["when"] = day_with_distance(date.fromisoformat(draft_day), lang)
@@ -1325,6 +1379,7 @@ def t(key, lang, ship, **extra):
 #   want     list of actions: "address", "prepaid", "reattempt", or "rto"
 #   asked    what we asked last: day_slot, line1, landmark, pincode, confirm, choose
 #   day, slot, line1, landmark, pincode, city, call_first
+#   not_days days that the customer has refused, so we don't offer them again
 #   done     actions that are already in the TMS
 #
 # conv["stage"]:  collect -> confirm -> done     (or: closed, stopped)
@@ -1358,7 +1413,9 @@ def load_chat(conversation_id):
     if not conv:
         return None, None
     conv["draft"] = json.loads(conv["draft"] or "{}")
-    return conv, row("SELECT * FROM shipments WHERE awb=?", conv["awb"])
+    ship = row("SELECT * FROM shipments WHERE awb=?", conv["awb"])
+    ship["refused_days"] = conv["draft"].get("not_days", [])
+    return conv, ship
 
 
 def save_chat(conv):
@@ -1403,6 +1460,10 @@ def customer_says(conversation_id, text, spoken_in=""):
 def decide(conv, ship, seen):
     d, lang = conv["draft"], conv["lang"]
     say = lambda key, **extra: t(key, lang, ship, **extra)
+    refused, wish = {to_date(day).isoformat() for day in seen["not_days"]}, to_date(seen["day"])
+    ship["refused_days"] = d["not_days"] = sorted((refused | set(d.get("not_days", []))) - {wish and wish.isoformat()})
+    if not seen["day"] and d.get("day") in refused and conv["stage"] != "done" and d.get("asked") != "visit":
+        d.pop("day")                                   # "not Monday" while Monday was the wish: ask for another day
 
     # 1. STOP comes before everything else
     if seen["stop"]:
@@ -2993,6 +3054,7 @@ function cantHear(way, problem, code) {      // say why, and use the other way i
   const other = way === "app" ? "browser" : "app";
   if (!broken[other]) { $("hint").textContent = why(problem) + " Trying another way."; return listen(code); }
   broken[way] = way === "app" && !CALL.app;  // "Speak" may try it once more
+  privacy();                                 // so say again where the sound would go
   yourTurn(why(problem) + (CALL.app ? "" : " With an OpenRouter key in the file .env our app listens by itself.") + " You can type your answer.");
 }
 async function listen(code) {
