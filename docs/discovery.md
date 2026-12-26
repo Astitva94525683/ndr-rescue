@@ -45,11 +45,18 @@ The console shows "rescued" (booked, address fixed or prepaid) from day one. **A
 
 Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover, simple settings per brand.
 
+**Extra, on sample data: ask before the trip.** A message the day before, a reminder on the day, a call an hour before the driver leaves. Nobody answers: move the parcel to Saturday, or the latest allowed day, with a limit per slot. The TMS lists only failed parcels, so these deliveries are made up and the call is simulated.
+
 ## Not in scope for the pilot
 
-- **Phone calls and WhatsApp itself.** The chat is a web page. WhatsApp needs a business account and approved templates.
+- **Real phone calls and WhatsApp itself.** The chat is a web page. WhatsApp needs a business account and approved templates.
 - **Refunds, discounts, complaints about the product.** Nobody may promise them, so a person gets these chats.
 - **Moving a re-attempt that is already booked.** The desk does that, because a double booking gets the courier penalised.
+
+## Phase two ideas
+
+- **Delivery score:** past deliveries decide if a silent customer is visited. Needs a history that we don't have.
+- **Nearby stops:** still visit a silent customer who lives within 1 km of a confirmed stop. Needs the drivers' routes.
 
 ## Risks and what we do
 
@@ -67,4 +74,5 @@ Polling and webhook, a web chat in four languages, new slot, corrected address w
 1. Half of the events are between 9 PM and 9 AM. Do we message at night, or wait for the morning? The 30-minute goal and "we don't spam" pull in different directions.
 2. What hours do morning, afternoon and evening mean for the courier? We assumed that a slot today closes at 10 AM, 2 PM and 6 PM.
 3. After an address fix, does the courier go out again by himself, or must we book the re-attempt too? Today we save the address and then offer a day.
-4. Does STOP cover one parcel or every parcel of that number? We took the safe reading: every parcel.
+4. May we write before a delivery, and move one? We would need the list of planned deliveries. And how many fit into one slot? We used 20 per city as a placeholder.
+5. Does STOP cover one parcel or every parcel of that number? We took the safe reading: every parcel.

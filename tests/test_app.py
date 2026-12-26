@@ -335,6 +335,167 @@ def test_brand_settings():
     assert [w["action"] for w in tms.writes] == ["reattempt"]
 
 
+# -- Section 11: before the delivery (sample data) ------------------------------------
+
+def visit(day, slot="morning", lang="en", city="Bengaluru"):
+    return app.plan_sample_visit(datetime.fromisoformat(day).date(), slot, lang, city)
+
+
+def run_clock(monkeypatch, start, end):
+    """Let the worker look every 10 minutes, as in real life."""
+    clock, end = datetime.fromisoformat(start + "+05:30"), datetime.fromisoformat(end + "+05:30")
+    while clock <= end:
+        monkeypatch.setattr(app, "now", lambda now=clock: now)
+        app.work_on_visits()
+        clock += timedelta(minutes=10)
+
+
+def senders(awb):
+    return [(m["at"][5:16], m["sender"]) for m in app.rows("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", app.visit_of(awb)["conversation_id"])]
+
+
+def plan(awb):
+    v = app.visit_of(awb)
+    return v["day"], v["slot"], v["status"]
+
+
+def test_two_messages_and_a_call_then_saturday(monkeypatch):
+    awb = visit("2026-12-30")                                 # a Wednesday
+    run_clock(monkeypatch, "2026-12-29T08:00", "2026-12-30T09:20")
+    assert senders(awb) == [("12-29T10:00", "agent"), ("12-30T07:00", "agent"), ("12-30T09:00", "call")]
+    assert plan(awb) == ("2026-12-30", "morning", "planned")  # not moved before the call had its time
+    run_clock(monkeypatch, "2026-12-30T09:30", "2026-12-30T12:00")
+    assert plan(awb) == ("2027-01-02", "morning", "planned")  # Saturday
+    assert tms.writes == [] and tms.calls == []               # sample data never reaches the TMS
+
+
+def test_silent_on_saturday_moves_to_the_evening_then_the_driver_goes(monkeypatch):
+    awb = visit("2027-01-02")
+    run_clock(monkeypatch, "2027-01-01T08:00", "2027-01-02T10:00")
+    assert plan(awb) == ("2027-01-02", "evening", "planned")
+    run_clock(monkeypatch, "2027-01-02T10:10", "2027-01-02T18:00")
+    assert plan(awb) == ("2027-01-02", "evening", "driver_goes")
+
+
+def test_no_saturday_in_reach_means_the_latest_allowed_day(monkeypatch):
+    awb = visit("2026-12-28", "evening")                      # a Monday: three days ahead is Thursday
+    run_clock(monkeypatch, "2026-12-27T17:00", "2026-12-28T17:40")
+    assert plan(awb) == ("2026-12-31", "evening", "planned")
+
+
+def test_friday_goes_to_saturday_not_to_monday(monkeypatch):
+    awb = visit("2027-01-01")
+    run_clock(monkeypatch, "2026-12-31T09:00", "2027-01-01T09:40")
+    assert plan(awb) == ("2027-01-02", "morning", "planned")
+
+
+def test_nobody_is_moved_for_ever(monkeypatch):
+    awb = visit("2026-12-28")
+    run_clock(monkeypatch, "2026-12-27T08:00", "2027-01-06T20:00")
+    assert app.visit_of(awb)["moves"] <= app.MAX_SILENT_MOVES and plan(awb)[2] == "driver_goes"
+
+
+def test_a_full_slot_sends_people_to_the_next_free_one(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 2)
+    silent = [visit("2026-12-30") for _ in range(2)] + [visit("2026-12-30", "evening") for _ in range(2)]
+    other_city = visit("2027-01-02", "morning", city="Mumbai")
+    taken = visit("2027-01-02", "morning")
+    app.run("UPDATE visits SET status='confirmed' WHERE awb IN (?,?)", taken, other_city)
+    run_clock(monkeypatch, "2026-12-29T08:00", "2026-12-30T17:40")
+    loads = {(d, s): app.slot_load("Bengaluru", d, s) for d in ("2027-01-01", "2027-01-02") for s in app.SLOTS}
+    assert all(plan(a)[0] == "2027-01-02" for a in silent)
+    assert max(loads.values()) <= 2 and loads[("2027-01-02", "morning")] == 2
+
+
+def test_everything_full_means_the_driver_goes(monkeypatch):
+    awb = visit("2026-12-30")
+    monkeypatch.setattr(app, "SLOT_LIMIT", 0)
+    run_clock(monkeypatch, "2026-12-29T08:00", "2026-12-30T09:40")
+    assert plan(awb) == ("2026-12-30", "morning", "driver_goes")
+
+
+def test_yes_ends_the_reminders(monkeypatch):
+    awb = visit("2026-12-30", lang="hi")
+    run_clock(monkeypatch, "2026-12-29T09:00", "2026-12-29T11:00")
+    app.customer_says(app.visit_of(awb)["conversation_id"], "haan ji")
+    before = len(senders(awb))
+    run_clock(monkeypatch, "2026-12-29T11:10", "2026-12-30T12:00")
+    assert plan(awb) == ("2026-12-30", "morning", "confirmed") and len(senders(awb)) == before
+
+
+def test_customer_chooses_another_time_and_a_full_one_is_refused(monkeypatch):
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    visit("2026-12-31", "evening")
+    awb = visit("2026-12-29")
+    app.work_on_visits()
+    chat = app.visit_of(awb)["conversation_id"]
+    assert "already full" in app.customer_says(chat, "no, Thursday evening please")[0]
+    assert "Thursday 31 Dec, afternoon" in app.customer_says(chat, "afternoon")[0]
+    app.customer_says(chat, "yes")
+    assert plan(awb) == ("2026-12-31", "afternoon", "confirmed")
+
+
+def test_no_without_a_new_time_also_goes_to_the_weekend(monkeypatch):
+    awb = visit("2026-12-30")
+    run_clock(monkeypatch, "2026-12-29T09:00", "2026-12-29T11:00")
+    app.customer_says(app.visit_of(awb)["conversation_id"], "no")
+    run_clock(monkeypatch, "2026-12-29T11:10", "2026-12-30T09:40")
+    assert plan(awb)[0] == "2027-01-02" and "call" not in [s for _, s in senders(awb)]
+
+
+def test_a_question_is_an_answer_so_the_driver_goes(monkeypatch):
+    awb = visit("2026-12-30")
+    run_clock(monkeypatch, "2026-12-29T09:00", "2026-12-29T11:00")
+    app.customer_says(app.visit_of(awb)["conversation_id"], "who is this?")
+    run_clock(monkeypatch, "2026-12-29T11:10", "2026-12-30T09:40")
+    assert plan(awb) == ("2026-12-30", "morning", "driver_goes")
+
+
+def test_stop_before_the_delivery(monkeypatch):
+    awb = visit("2026-12-30")
+    run_clock(monkeypatch, "2026-12-29T09:00", "2026-12-29T11:00")
+    app.customer_says(app.visit_of(awb)["conversation_id"], "STOP")
+    count = len(senders(awb))
+    run_clock(monkeypatch, "2026-12-29T11:10", "2026-12-30T12:00")
+    assert len(senders(awb)) == count and plan(awb)[2] == "driver_goes" and tms.writes == []
+
+
+def test_new_address_before_the_delivery():
+    awb = visit("2026-12-29")
+    app.work_on_visits()
+    chat = app.visit_of(awb)["conversation_id"]
+    app.customer_says(chat, "address is wrong. 9 Hill Road, near City Mall, pincode 560002")
+    assert "Will you be there" in app.customer_says(chat, "yes")[0]
+    app.customer_says(chat, "yes")
+    ship = app.row("SELECT * FROM shipments WHERE awb=?", awb)
+    assert (ship["line1"], ship["pincode"], plan(awb)[2]) == ("9 Hill Road", "560002", "confirmed")
+
+
+def test_seen_too_late_is_not_moved_without_three_tries(monkeypatch):
+    awb = visit("2026-12-30")
+    run_clock(monkeypatch, "2026-12-30T09:10", "2026-12-30T09:50")     # the server was down until now
+    assert len([s for s in senders(awb) if s[1] == "call"]) == 1 and plan(awb) == ("2026-12-30", "morning", "driver_goes")
+
+
+def test_after_a_failure_the_pilot_chat_takes_over(monkeypatch):
+    awb = visit("2026-12-29")
+    app.work_on_visits()
+    app.customer_says(app.visit_of(awb)["conversation_id"], "yes")
+    parcel("NEW1", reason="ADDRESS_ISSUE")
+    monkeypatch.setattr(app, "new_test_parcel", lambda reason, language, name: app.open_chat_once(
+        app.save_shipment(tms.ndrs["NEW1"], app.tenant_for("k"))["awb"]))
+    chat = app.visit_result(awb, False, "ADDRESS_ISSUE")
+    assert plan(awb)[2] == "failed" and app.load_chat(chat)[1]["awb"] == "NEW1"
+    assert "A person will reply" in app.customer_says(app.visit_of(awb)["conversation_id"], "tomorrow evening")[0]     # the old chat is over
+
+
+def test_sample_parcels_stay_out_of_the_pilot_numbers():
+    visit("2026-12-30")
+    assert app.rows(app.LIST_SQL) == []
+    app.send_reminders()
+    assert app.row("SELECT COUNT(*) n FROM messages")["n"] == 0
+
+
 # -- The AI reader ---------------------------------------------------------------
 
 def ai_answers(monkeypatch, **form):
@@ -452,5 +613,16 @@ def test_screens():
     assert not customer.exception and len(tms.writes) == 1
 
     page.run()
+    next(b for b in page.button if b.label == "Make 5 sample deliveries").click().run()
+    assert not page.exception and {m.label: m.value for m in page.metric}["Planned deliveries"] == "5"
+    before = AppTest.from_string("import app; app.screens()", default_timeout=20)
+    awb = visit("2026-12-30")
+    before.query_params["chat"] = app.visit_of(awb)["conversation_id"]
+    before.run()
+    for _ in range(3):
+        next(b for b in before.button if b.label.startswith("Don't answer")).click().run()
+    next(b for b in before.button if b.label.startswith("Press 1")).click().run()
+    assert not before.exception and plan(awb)[2] == "confirmed"
+
     values = {m.label: m.value for m in page.metric}
     assert values["Contacted"] == "1" and values["Rescued"] == "100%"

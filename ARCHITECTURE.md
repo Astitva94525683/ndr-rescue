@@ -2,7 +2,7 @@
 
 **AI reads the message. Code decides. Fixed sentences speak.**
 
-One Python process and one SQLite file. Everything is in `app.py`, in thirteen numbered sections that can be read from top to bottom.
+One Python process and one SQLite file. Everything is in `app.py`, in fourteen numbered sections that can be read from top to bottom.
 
 ```mermaid
 flowchart LR
@@ -45,6 +45,34 @@ flowchart LR
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.
 
+## Before the delivery (section 11, sample data)
+
+The pilot part starts when a delivery has failed. This part tries to save that trip.
+
+```mermaid
+flowchart TD
+    M1[Day before: message] --> M2[3 hours before: reminder] --> C[1 hour before: call, simulated] --> D{30 minutes before: decide}
+    M1 -->|yes| Go[Driver goes]
+    M2 -->|yes| Go
+    C -->|yes| Go
+    M1 -->|another time| New[Customer picks a slot with room]
+    D -->|no answer, or no and no new time| Sat{Saturday within 3 days, with room?}
+    Sat -->|yes| Move[Move there and ask again]
+    Sat -->|no| Late[Latest allowed day with room]
+    D -->|already Saturday| Eve[Move to the evening]
+    D -->|last slot, or moved twice| Go
+    Go -->|fails anyway| Pilot[The after-failure chat takes over]
+```
+
+- **It reuses the chat engine.** Reading the message, the read-back and the four languages are the same code. Only what happens after the "yes" is different: our own `visits` table changes, not the TMS.
+- **Saturday, not Sunday.** The client brief allows today to 3 days ahead and no Sundays. From Monday or Tuesday, no Saturday is in reach, so the parcel goes to the latest allowed day.
+- **A limit per slot** (`SLOT_LIMIT`, 20 per city, day and slot). When Saturday morning is full, the next free slot is used. When everything is full, the driver goes as planned.
+- **No endless moving.** After two moves without an answer the driver goes. If we could not try three times, for example because the server was down, nothing is moved.
+- **An answer is not silence.** Somebody who writes "who is this?" is reachable, so the driver goes.
+- **The driver's hours are an assumption:** 10 AM, 2 PM and 6 PM.
+
+**Why it doesn't touch booked re-attempts:** the TMS docs have a call to book a re-attempt, but none to move or cancel one. A second booking would send the courier twice.
+
 ## Data model
 
 | Table | One row is | Why it exists |
@@ -52,7 +80,8 @@ flowchart LR
 | `tenants` | one TMS key | tests bring their own key, each key has its own rate limit |
 | `shipments` | one failed parcel | our copy of the NDR, plus the outcome |
 | `conversations` | one chat | stage, language, and the draft of what we know so far |
-| `messages` | one chat bubble | from the customer, the agent or the desk |
+| `visits` | one planned first delivery (sample data) | day, slot, how often we tried, how often it was moved |
+| `messages` | one chat bubble | from the customer, the agent, the desk or the simulated call |
 | `events` | one line of a parcel's timeline | failed, contacted, replied, booked, handed over |
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
 | `opt_outs` | one number that said STOP | stored as a hash, checked before every message |
@@ -91,6 +120,12 @@ flowchart LR
 | Polling and webhook together | no NDR is missed | 40 calls per full poll, spread over two minutes so that chats have room |
 | Streamlit for the screens | one language in the whole project | less control over the look than a JavaScript front end |
 | The TMS key sits in the database | test keys and the live key work the same way | the database file must be protected like a password |
+
+## Phase two
+
+- **Real planned deliveries.** Section 11 needs a list of tomorrow's deliveries and a way to move one, both from the TMS team.
+- **Delivery score.** A score per customer from past deliveries. With a good score the driver goes even without an answer, with a bad one the slot is moved. The pilot data has no history per customer, so it can't be built honestly yet. It must not punish somebody for a courier's mistake.
+- **Nearby stops.** A silent customer is still visited if a confirmed stop is 500 m to 1 km away. This needs the drivers' routes and the position of each address.
 
 ## With more time
 

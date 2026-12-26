@@ -19,9 +19,14 @@ Read it from top to bottom:
      8  Decide: what to do with one customer message
      9  Write-back: put the result into the TMS, once
     10  Start a chat, remind, hand over, take over
-    11  Background worker: polls the TMS, retries writes, sends reminders
-    12  API: test endpoints and webhook
-    13  Screens: customer chat and ops console
+    11  Before the delivery: ask first, so that the driver doesn't go for nothing
+    12  Background worker: polls the TMS, retries writes, sends reminders
+    13  API: test endpoints and webhook
+    14  Screens: customer chat and ops console
+
+Sections 1 to 10 and 12 to 14 handle a delivery that has failed. That is the pilot.
+Section 11 tries to stop the failure before it happens. It runs on sample data,
+because the practice TMS only shows parcels that have failed already.
 """
 
 import hashlib
@@ -64,6 +69,8 @@ HANDOVER_MINUTES = float(os.getenv("HANDOVER_MINUTES", "30"))
 POLL_SECONDS = float(os.getenv("POLL_SECONDS", "300"))
 AUTO_CONTACT = int(os.getenv("AUTO_CONTACT", "0"))    # chats to open by itself per poll
 TMS_WAIT_SECONDS = float(os.getenv("TMS_WAIT_SECONDS", "40"))  # longest wait inside one chat reply
+SLOT_LIMIT = int(os.getenv("SLOT_LIMIT", "20"))       # planned deliveries per city, day and slot (our pick)
+MAX_SILENT_MOVES = int(os.getenv("MAX_SILENT_MOVES", "2"))     # after that the driver goes anyway
 RETRY_PAUSE = 0.4                                     # first pause between TMS retries, doubles each time
 USD_TO_INR = float(os.getenv("USD_TO_INR", "93"))
 
@@ -91,7 +98,10 @@ CREATE TABLE IF NOT EXISTS shipments (     -- one row per failed delivery
 CREATE TABLE IF NOT EXISTS conversations ( -- one row per chat
     id TEXT PRIMARY KEY, awb TEXT, lang TEXT, stage TEXT, draft TEXT, status TEXT,
     human INTEGER DEFAULT 0, unclear INTEGER DEFAULT 0, created_at TEXT, waiting_since TEXT,
-    reminded_at TEXT);
+    reminded_at TEXT, before INTEGER DEFAULT 0);   -- before=1: a chat before the delivery
+CREATE TABLE IF NOT EXISTS visits (        -- a planned first delivery (sample data)
+    awb TEXT PRIMARY KEY, conversation_id TEXT, day TEXT, slot TEXT, status TEXT,
+    step INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, moves INTEGER DEFAULT 0, answered INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS messages (      -- every chat bubble
     id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, sender TEXT, text TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS events (        -- the timeline of a parcel
@@ -313,7 +323,7 @@ def tenant_for(api_key):
 # ---------------------------------------------------------------------------
 
 SLOTS = ["morning", "afternoon", "evening"]
-SLOT_CLOSES = {"morning": 10, "afternoon": 14, "evening": 18}   # hour after which "today" is too late
+SLOT_CLOSES = {"morning": 10, "afternoon": 14, "evening": 18}   # the hour when the driver leaves (our assumption)
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY_OFFSETS = {"today": 0, "tomorrow": 1, "day_after_tomorrow": 2, "in_3_days": 3}
 
@@ -739,7 +749,8 @@ AI_FORM = {
 ASKED = {   # our last question, in words that the AI understands
     "day_slot": "which day and time we should deliver", "line1": "the full address", "landmark": "a landmark near the address",
     "pincode": "the correct pincode", "confirm": "is what we read back correct, yes or no",
-    "choose": "do you still want the parcel, and how should we go on"}
+    "choose": "do you still want the parcel, and how should we go on",
+    "visit": "will you be there at the planned time, and is the address right, yes or no"}
 _ai_rest_until = {}     # model -> time: a model that failed gets a short break
 
 
@@ -888,6 +899,39 @@ TEXT = {
 "stop_line": {
     "en": "Reply STOP if you don't want these messages.", "hinglish": "Yeh messages nahi chahiye toh STOP likhein.",
     "hi": "ये संदेश नहीं चाहिए तो STOP लिखें।", "ta": "இந்த செய்திகள் வேண்டாம் என்றால் STOP என்று அனுப்புங்கள்."},
+
+# -- before the delivery (section 11)
+"before_plan": {
+    "en": "Hi {name}, this is Dellivery's automated assistant. Your {brand} parcel ({item}, ₹{amount} cash on delivery) is planned for {day}, {slot}.\nAddress: {address}",
+    "hinglish": "Namaste {name}, main Dellivery ka automated assistant hoon. Aapka {brand} parcel ({item}, ₹{amount} cash on delivery) {day}, {slot} ko aane wala hai.\nAddress: {address}",
+    "hi": "नमस्ते {name}, मैं Dellivery का ऑटोमेटेड असिस्टेंट हूँ। आपका {brand} पार्सल ({item}, ₹{amount} कैश ऑन डिलीवरी) {day}, {slot} को आने वाला है।\nपता: {address}",
+    "ta": "வணக்கம் {name}, நான் Dellivery-யின் தானியங்கி உதவியாளர். உங்கள் {brand} பார்சல் ({item}, ₹{amount} கேஷ் ஆன் டெலிவரி) {day}, {slot} வரும்.\nமுகவரி: {address}"},
+"before_ask": {
+    "en": "Will you be there, and is the address right? Reply yes, or tell me a better day and time.",
+    "hinglish": "Kya aap wahan honge, aur kya address sahi hai? Haan likhein, ya doosra din aur time bataiye.",
+    "hi": "क्या आप वहाँ होंगे, और क्या पता सही है? हाँ लिखें, या दूसरा दिन और समय बताइए।",
+    "ta": "நீங்கள் அங்கே இருப்பீர்களா, முகவரி சரியா? ஆம் என்று அனுப்புங்கள், அல்லது வேறு நாளும் நேரமும் சொல்லுங்கள்."},
+"before_reminder": {
+    "en": "Reminder: your {brand} parcel is planned for {day}, {slot}.", "hinglish": "Reminder: aapka {brand} parcel {day}, {slot} ko aane wala hai.",
+    "hi": "रिमाइंडर: आपका {brand} पार्सल {day}, {slot} को आने वाला है।", "ta": "நினைவூட்டல்: உங்கள் {brand} பார்சல் {day}, {slot} வரும்."},
+"before_call": {
+    "en": "Hello {name}, this is an automated call from Dellivery. Your {brand} parcel comes on {day}, {slot}. Will you be there?",
+    "hinglish": "Hello {name}, yeh Dellivery ka automated call hai. Aapka {brand} parcel {day}, {slot} ko aa raha hai. Kya aap wahan honge?",
+    "hi": "नमस्ते {name}, यह Dellivery का ऑटोमेटेड कॉल है। आपका {brand} पार्सल {day}, {slot} को आ रहा है। क्या आप वहाँ होंगे?",
+    "ta": "வணக்கம் {name}, இது Dellivery-யின் தானியங்கி அழைப்பு. உங்கள் {brand} பார்சல் {day}, {slot} வருகிறது. நீங்கள் அங்கே இருப்பீர்களா?"},
+"before_confirmed": {
+    "en": "Thank you. The driver will come on {day}, {slot}.", "hinglish": "Dhanyavaad. Driver {day}, {slot} ko aayega.",
+    "hi": "धन्यवाद। ड्राइवर {day}, {slot} को आएगा।", "ta": "நன்றி. டிரைவர் {day}, {slot} வருவார்."},
+"before_moved": {
+    "en": "Your delivery is now planned for {day}, {slot}, so that the driver does not come for nothing. If another time is better, tell me the day ({days}) and time.",
+    "hinglish": "Aapki delivery ab {day}, {slot} ko hogi, taaki driver khaali haath na laute. Koi aur time behtar ho toh din ({days}) aur time bataiye.",
+    "hi": "आपकी डिलीवरी अब {day}, {slot} को होगी, ताकि ड्राइवर खाली हाथ न लौटे। कोई और समय बेहतर हो तो दिन ({days}) और समय बताइए।",
+    "ta": "டிரைவர் வீணாக வராமல் இருக்க, உங்கள் டெலிவரி இப்போது {day}, {slot}-க்கு மாற்றப்பட்டது. வேறு நேரம் வசதியானால், நாள் ({days}) மற்றும் நேரம் சொல்லுங்கள்."},
+"before_goes": {
+    "en": "The driver will come as planned: {day}, {slot}.", "hinglish": "Driver plan ke hisaab se aayega: {day}, {slot}.",
+    "hi": "ड्राइवर योजना के अनुसार आएगा: {day}, {slot}।", "ta": "டிரைவர் திட்டமிட்டபடி வருவார்: {day}, {slot}."},
+"slot_full": {
+    "en": "That time is already full.", "hinglish": "Woh time pehle se full hai.", "hi": "वह समय पहले से भरा हुआ है।", "ta": "அந்த நேரம் ஏற்கனவே நிரம்பிவிட்டது."},
 
 # -- questions
 "ask_day_slot": {
@@ -1157,6 +1201,8 @@ def customer_says(conversation_id, text):
         conv, ship = load_chat(conversation_id)
         add_message(conv, "customer", text)
         add_event(ship["awb"], "customer_replied")
+        if conv["before"]:
+            run("UPDATE visits SET answered=1 WHERE awb=?", ship["awb"])
         if has_opted_out(ship["phone"]):
             return []                                  # Legal: after STOP we never answer again
         conv["waiting_since"], conv["reminded_at"] = stamp(), None
@@ -1166,6 +1212,8 @@ def customer_says(conversation_id, text):
         seen = read_message(text, conv, ship)
         conv["lang"] = allowed_language(seen["language"], ship["brand"])
         replies = [r for r in decide(conv, ship, seen) if r]
+        if conv["before"] and conv["status"] in ("open", "resolved"):
+            conv["status"] = "before"                  # section 11 looks after these chats, not send_reminders()
         save_chat(conv)
         reply = "\n".join(replies)
         if reply:
@@ -1186,6 +1234,21 @@ def decide(conv, ship, seen):
     if conv["stage"] == "confirm" and seen["yes"] and not changed:
         return carry_out(conv, ship)
 
+    if conv["before"]:
+        visit = visit_of(ship["awb"])
+        if visit["status"] in ("delivered", "failed") or now() >= leaves_at(visit["day"], visit["slot"]):
+            return hand_to_team(conv, ship, "the customer wrote after the driver had left")
+        if seen["call_first"]:
+            add_event(ship["awb"], "note_for_the_driver", "please call before coming")
+    # "Will you be there, and is the address right?" (section 11)
+    if conv["before"] and d.get("asked") == "visit" and not changed and not seen["address"]:
+        if seen["yes"] or (seen["delivery"] and not seen["no"]):
+            return confirm_visit(conv, ship)
+        if seen["no"]:
+            d.update(unavailable=True, asked="day_slot")
+            d.pop("day", None), d.pop("slot", None)
+            return [say("ask_day_slot")]
+
     # 3. A person is needed
     if seen["human"] or seen["question"] == "received":
         return hand_to_team(conv, ship, "customer asked for a person" if seen["human"] else "customer says the parcel already came")
@@ -1194,10 +1257,11 @@ def decide(conv, ship, seen):
     first = [say("no_promise_short")] if seen["promise"] else []
     update_draft(conv, ship, seen)
     wants_something = bool(d.get("want"))
-    not_allowed = [a for a in d.get("want", []) if a not in brand_rules(ship["brand"])["actions"]]
+    allowed = ["address", "reattempt"] if conv["before"] else brand_rules(ship["brand"])["actions"]
+    not_allowed = [a for a in d.get("want", []) if a not in allowed]
     if not_allowed:                                    # this brand wants a person to decide
         d["want"] = []
-        return first + hand_to_team(conv, ship, f"{ship['brand']} does not allow the agent to do: {', '.join(not_allowed)}")
+        return first + hand_to_team(conv, ship, f"the agent may not do this by itself: {', '.join(OUTCOME[a] for a in not_allowed)}")
     if changed or (wants_something and conv["stage"] == "collect" and is_useful(seen)):
         conv["unclear"], conv["status"] = 0, "open"
         return first + next_step(conv, ship)
@@ -1323,13 +1387,14 @@ def next_step(conv, ship):
             if day not in [now().date() + timedelta(days=i) for i in range(4)]:
                 d.pop("day")
                 return ask("day_slot", say("bad_range"), say("ask_day"))
-            free = [s for s in SLOTS if slot_open(day, s)]
+            free = [s for s in SLOTS if slot_open(day, s) and (not conv["before"] or has_room(ship, day, s))]
+            why = "slot_full" if conv["before"] and (d.get("slot") not in SLOTS or slot_open(day, d["slot"])) else "bad_time"
             if not free or (d.get("slot") in SLOTS and d["slot"] not in free):
                 d.pop("slot", None)
                 if not free:
                     d.pop("day")
-                    return ask("day_slot", say("bad_time"), say("ask_day"))
-                return ask("day_slot", say("bad_time"), say("ask_slot", on=d["day"], slots=", ".join(slot_name(s, lang) for s in free)))
+                    return ask("day_slot", say(why), say("ask_day"))
+                return ask("day_slot", say(why), say("ask_slot", on=d["day"], slots=", ".join(slot_name(s, lang) for s in free)))
             if d.get("slot") == "any":
                 d["slot"] = free[0]
             if not d.get("slot"):
@@ -1345,7 +1410,7 @@ def check_address(conv, ship):
     """Fill the address from the message and the file. Returns a question, or None if it is complete."""
     d, lang = conv["draft"], conv["lang"]
     say = lambda key, **extra: t(key, lang, ship, **extra)
-    remark = (ship["remark"] or "").lower()
+    remark = "pincode landmark" if conv["before"] else (ship["remark"] or "").lower()
 
     if not d.get("line1"):
         # Only the wrong part must come from the customer, the rest we have on file
@@ -1381,6 +1446,10 @@ def check_address(conv, ship):
 
 def look_up_pincode(tenant_id, pincode):
     """Does Dellivery deliver there? If the TMS is down we go on: the address write checks it again."""
+    if tenant_id == SAMPLE:                            # sample parcels have no TMS key of their own
+        if not TMS_API_KEY:
+            return {"ok": True, "city": ""}
+        tenant_id = tenant_for(TMS_API_KEY)
     try:
         data = tms_for(tenant_id).pincode(pincode)
         data = data.get("data", data) if isinstance(data, dict) else {}
@@ -1416,6 +1485,8 @@ def ask_again(conv, ship):
     if conv["stage"] in ("done", "stopped"):
         return ""
     asked = d.get("asked")
+    if asked == "visit":
+        return t("before_ask", conv["lang"], ship)
     if asked in ("line1", "landmark", "pincode"):
         return t("ask_" + asked, conv["lang"], ship)
     return t({"CUSTOMER_REFUSED": "ask_still_want", "COD_NOT_READY": "ask_cod", "ADDRESS_ISSUE": "ask_line1"}.get(ship["reason"], "ask_day_slot")
@@ -1428,6 +1499,7 @@ def ask_again(conv, ship):
 
 PATHS = {"reattempt": "reattempt", "address": "address", "prepaid": "payment-mode", "rto": "rto", "opt_out": "opt-out"}
 RESCUED = ("reattempt", "address", "prepaid")
+SAMPLE = "sample"       # the "tenant" of the deliveries that we made up for section 11
 
 
 def body_for(action, ship, d):
@@ -1516,6 +1588,8 @@ def set_outcome(ship, outcome):
 def carry_out(conv, ship):
     """The customer said yes: write every action of the draft to the TMS and say what happened."""
     d, lang = conv["draft"], conv["lang"]
+    if conv["before"]:
+        return change_visit(conv, ship)                # not in the TMS yet, only our own plan changes
     lines, slow = [], False
     for action in list(d["want"]):
         status, reason = write_back(ship, conv["id"], action, body_for(action, ship, d), try_now=not slow)
@@ -1564,7 +1638,8 @@ def stop_messages(conv, ship):
     conv["stage"], conv["status"] = "stopped", "opted_out"
     add_event(ship["awb"], "opted_out", "customer said STOP")
     set_outcome(ship, "opt_out")
-    write_back(ship, conv["id"], "opt_out", {})
+    if ship["tenant_id"] != SAMPLE:                    # the TMS doesn't know our sample parcels
+        write_back(ship, conv["id"], "opt_out", {})
     return [t("stopped", conv["lang"], ship)]
 
 
@@ -1572,6 +1647,8 @@ def hand_to_team(conv, ship, why):
     """The desk gets the chat. The agent still helps until a person takes over."""
     conv["status"], conv["unclear"] = "with_team", 0
     add_event(ship["awb"], "handed_to_team", why)
+    if conv["before"]:
+        run("UPDATE visits SET status='with_team' WHERE awb=?", ship["awb"])
     return [t("to_team", conv["lang"], ship)]
 
 
@@ -1641,7 +1718,7 @@ def send_reminders():
     """No answer: one reminder. Still no answer: the desk gets it. We don't spam."""
     limit = (now() - timedelta(minutes=REMINDER_MINUTES)).isoformat(timespec="seconds")
     late = (now() - timedelta(minutes=HANDOVER_MINUTES)).isoformat(timespec="seconds")
-    for r in rows("SELECT id FROM conversations WHERE status='open' AND human=0 AND "
+    for r in rows("SELECT id FROM conversations WHERE status='open' AND human=0 AND before=0 AND "
                   "((reminded_at IS NULL AND waiting_since<=?) OR reminded_at<=?)", limit, late):
         with chat_lock(r["id"]):
             conv, ship = load_chat(r["id"])
@@ -1682,7 +1759,229 @@ def desk_says(conversation_id, text):
 
 
 # ---------------------------------------------------------------------------
-# 11  Background worker: polls the TMS, retries writes, sends reminders
+# 11  Before the delivery: ask first, so that the driver doesn't go for nothing
+# ---------------------------------------------------------------------------
+#
+#   day before          message    "Planned for Monday morning. Will you be there?"
+#   3 hours before      message    reminder
+#   1 hour before       call       (simulated: the words are shown in the chat)
+#   30 minutes before   decide     yes      -> the driver goes
+#                                  no       -> another day, or the weekend
+#                                  silence  -> the weekend, if a slot has room
+#
+# SAMPLE DATA: the practice TMS only lists parcels that have failed already, and has no
+# way to move a first delivery. So these parcels are made up and the plan lives in our
+# own `visits` table. Nothing in this section writes to the TMS.
+
+CONTACTS = [("message", 24), ("message", 3), ("call", 1)]     # what, and how many hours before the driver leaves
+DECIDE_HOURS = 0.5
+_plan_lock = threading.RLock()      # two customers must not take the last place in a slot
+
+
+def leaves_at(day, slot):
+    return datetime.combine(date.fromisoformat(str(day)), datetime.min.time(), IST) + timedelta(hours=SLOT_CLOSES[slot])
+
+
+def visit_of(awb):
+    return row("SELECT * FROM visits WHERE awb=?", awb)
+
+
+def slot_load(city, day, slot, without=""):
+    """How many parcels are planned for this city, day and slot."""
+    return row("""SELECT COUNT(*) n FROM visits v JOIN shipments s ON s.awb=v.awb WHERE s.city=? AND v.day=? AND v.slot=? AND v.awb!=?
+                  AND v.status IN ('planned','confirmed','driver_goes')""", city, str(day), slot, without)["n"]
+
+
+def has_room(ship, day, slot):
+    return slot_load(ship["city"], day, slot, without=ship["awb"]) < SLOT_LIMIT
+
+
+def weekend_slot(ship, visit):
+    """
+    A better slot for somebody who doesn't answer, or None: then the driver goes as planned.
+    The weekend means Saturday, because Dellivery doesn't deliver on Sundays, and only the next
+    3 days can be booked. No Saturday in reach, or Saturday is full: the latest day with room.
+    """
+    planned = date.fromisoformat(visit["day"])
+    if planned.weekday() == 5:                         # it is Saturday already: try later the same day
+        for slot in reversed(SLOTS[SLOTS.index(visit["slot"]) + 1:]):
+            if has_room(ship, planned, slot):
+                return planned, slot
+        return None
+    days = [planned + timedelta(days=i) for i in (3, 2, 1)]
+    days = sorted([d for d in days if d.weekday() != 6], key=lambda d: d.weekday() != 5)     # Saturday first
+    for day in days:
+        for slot in [visit["slot"]] + [x for x in SLOTS if x != visit["slot"]]:              # same time of day if possible
+            if has_room(ship, day, slot):
+                return day, slot
+    return None
+
+
+def say_before(conv, ship, sender, *keys):
+    visit = visit_of(ship["awb"])
+    address = f"{ship['line1']}, {ship['city']} {ship['pincode']}"
+    text = "\n".join(t(k, conv["lang"], ship, on=visit["day"], slot=visit["slot"], address=address) for k in keys)
+    add_message(conv, sender, text)
+
+
+def work_on_visit(awb, right_now=False):
+    """
+    Do what is due for one planned delivery. The worker calls this again and again.
+    right_now=True is the console's demo button: it doesn't wait for the clock.
+    """
+    with chat_lock(visit_of(awb)["conversation_id"]):
+        visit = visit_of(awb)
+        conv, ship = load_chat(visit["conversation_id"])
+        if visit["status"] != "planned" or conv["human"]:
+            return
+        left = (leaves_at(visit["day"], visit["slot"]) - now()).total_seconds() / 3600     # hours until the driver leaves
+        if has_opted_out(ship["phone"]) or conv["stage"] == "closed" or left <= 0:
+            return driver_goes(conv, ship, "no more messages to this customer" if left > 0 else "it is time")
+        step = visit["step"]
+        while step + 1 < len(CONTACTS) and left <= CONTACTS[step + 1][1] and not right_now:
+            step += 1                                  # we are late: skip the old message, never send two at once
+        if step < len(CONTACTS):
+            what, hours = CONTACTS[step]
+            if left > hours and not right_now:
+                return
+            first = not row("SELECT 1 FROM messages WHERE conversation_id=?", conv["id"])
+            if conv["draft"].get("unavailable") and what == "call":
+                run("UPDATE visits SET step=? WHERE awb=?", step + 1, awb)     # they said no already: a call would only annoy
+                return
+            if what == "call":
+                say_before(conv, ship, "call", "before_call")
+            elif first:
+                say_before(conv, ship, "agent", "before_plan", "before_ask", "stop_line")
+            else:
+                say_before(conv, ship, "agent", "before_reminder", "ask_day_slot" if conv["draft"].get("unavailable") else "before_ask")
+            run("UPDATE visits SET step=?, tries=tries+1 WHERE awb=?", step + 1, awb)
+            conv["draft"]["asked"] = conv["draft"].get("asked") or "visit"
+            save_chat(conv)
+            add_event(awb, "call_simulated" if what == "call" else "asked_before_delivery", f"try {visit['tries'] + 1} of {len(CONTACTS)}")
+            return
+        if left > DECIDE_HOURS and not right_now:
+            return
+        if conv["draft"].get("unavailable"):
+            move_visit(conv, ship, "customer can't be there and chose no other time")
+        elif visit["answered"]:
+            driver_goes(conv, ship, "the customer answered but didn't say no")
+        elif visit["tries"] < len(CONTACTS):
+            driver_goes(conv, ship, "we could not try three times")
+        else:
+            move_visit(conv, ship, f"no answer to {visit['tries']} tries")
+
+
+def move_visit(conv, ship, why):
+    """Move the plan by ourselves. Not for ever: after MAX_SILENT_MOVES the driver goes."""
+    with _plan_lock:
+        visit = visit_of(ship["awb"])
+        target = weekend_slot(ship, visit) if visit["moves"] < MAX_SILENT_MOVES else None
+        if not target:
+            return driver_goes(conv, ship, why + ", and there is no later slot to try")
+        day, slot = target
+        soon = leaves_at(day, slot) - now() < timedelta(hours=CONTACTS[0][1])
+        # The message about the move counts as the first try, if the new slot is less than a day away
+        run("UPDATE visits SET day=?, slot=?, moves=moves+1, answered=0, step=?, tries=? WHERE awb=?", day.isoformat(), slot, int(soon), int(soon), ship["awb"])
+    conv["draft"] = {"asked": "visit", "want": [], "day": day.isoformat(), "slot": slot}
+    conv["stage"] = "collect"
+    say_before(conv, ship, "agent", "before_moved")
+    save_chat(conv)
+    add_event(ship["awb"], "trip_moved", f"{why}: from {visit['day']} {visit['slot']} to {day} {slot}")
+
+
+def driver_goes(conv, ship, why):
+    run("UPDATE visits SET status='driver_goes' WHERE awb=?", ship["awb"])
+    if not has_opted_out(ship["phone"]) and conv["stage"] != "closed":
+        say_before(conv, ship, "agent", "before_goes", "keep_cash")
+    add_event(ship["awb"], "driver_goes", why)
+
+
+def confirm_visit(conv, ship):
+    """The customer said yes to the planned time."""
+    visit, d = visit_of(ship["awb"]), conv["draft"]
+    run("UPDATE visits SET status='confirmed' WHERE awb=?", ship["awb"])
+    conv["stage"], d["asked"] = "done", "day_slot"
+    d.pop("unavailable", None)
+    add_event(ship["awb"], "delivery_confirmed", f"{visit['day']} {visit['slot']}")
+    return [t("before_confirmed", conv["lang"], ship, on=visit["day"], slot=visit["slot"]), t("keep_cash", conv["lang"], ship)]
+
+
+def change_visit(conv, ship):
+    """The customer said yes to a new time or a new address, before the driver has left."""
+    d, lines = conv["draft"], []
+    if "address" in d["want"]:
+        run("UPDATE shipments SET line1=?, landmark=?, city=?, pincode=? WHERE awb=?", d["line1"], d.get("landmark", ""), d["city"], d["pincode"], ship["awb"])
+        add_event(ship["awb"], "address_updated", "before the delivery")
+        lines.append(t("done_address", conv["lang"], ship))
+        ship = row("SELECT * FROM shipments WHERE awb=?", ship["awb"])
+    if "reattempt" in d["want"]:
+        with _plan_lock:
+            if not has_room(ship, d["day"], d["slot"]):    # somebody else took the last place meanwhile
+                d["want"] = ["reattempt"]
+                return lines + next_step(conv, ship)
+            run("UPDATE visits SET day=?, slot=?, status='planned' WHERE awb=?", d["day"], d["slot"], ship["awb"])
+        add_event(ship["awb"], "trip_moved", f"the customer chose {d['day']} {d['slot']}")
+        d["want"] = []
+        return lines + confirm_visit(conv, ship)
+    d["want"] = []
+    visit = visit_of(ship["awb"])
+    if visit["status"] == "confirmed":
+        conv["stage"], d["asked"] = "done", "day_slot"
+        return lines
+    conv["stage"], d["asked"] = "collect", "visit"         # the address is right now, but will they be there?
+    d["day"], d["slot"] = visit["day"], visit["slot"]
+    return lines + [t("before_reminder", conv["lang"], ship, on=visit["day"], slot=visit["slot"]), t("before_ask", conv["lang"], ship)]
+
+
+SAMPLE_NAMES = {"en": ["Rahul Menon", "Sneha Iyer", "Arjun Rao"], "hi": ["Pooja Sharma", "Amit Verma", "Neha Gupta"], "ta": ["Karthik Raja", "Divya Kumar", "Meena Selvam"]}
+SAMPLE_PLACES = [("Bengaluru", "560001", "14, Sample Street"), ("Mumbai", "400001", "Flat 3, Sample Heights"), ("Chennai", "600001", "22, Sample Salai"), ("Lucknow", "226001", "7, Sample Nagar")]
+SAMPLE_ORDERS = [("Plum", "Face wash", 399), ("boAt", "Wireless earbuds", 999), ("Wakefit", "Pillow", 649), ("Bewakoof", "T-shirt", 499)]
+
+
+def plan_sample_visit(day=None, slot=None, language=None, city=None):
+    """Make up one planned delivery. All names, places and numbers are invented."""
+    pick = secrets.choice
+    language = language or pick(["en", "hi", "ta"])
+    place = next((p for p in SAMPLE_PLACES if p[0] == city), None) or pick(SAMPLE_PLACES)
+    brand, item, amount = pick(SAMPLE_ORDERS)
+    day = day or pick([d for d in open_days() if d > now().date()])
+    slot, awb = slot or pick(SLOTS), "SAMPLE" + secrets.token_hex(4).upper()
+    run("""INSERT INTO shipments (awb, tenant_id, brand, reason, remark, attempt_no, cod_amount, payment_mode, name, phone, lang, line1, landmark, city, pincode, item, first_seen)
+           VALUES (?,?,?,'BEFORE_DELIVERY','sample data',0,?,'COD',?,?,?,?,'',?,?,?,?)""",
+        awb, SAMPLE, brand, amount, pick(SAMPLE_NAMES[language]), f"90000{secrets.randbelow(100000):05d}", language, place[2], place[0], place[1], item, stamp())
+    chat_id = secrets.token_urlsafe(12)
+    draft = {"want": [], "day": day.isoformat(), "slot": slot, "asked": "visit"}
+    run("INSERT INTO conversations (id, awb, lang, stage, draft, status, created_at, waiting_since, before) VALUES (?,?,?,'collect',?,'before',?,?,1)",
+        chat_id, awb, language, json.dumps(draft), stamp(), stamp())
+    run("INSERT INTO visits (awb, conversation_id, day, slot, status) VALUES (?,?,?,?,'planned')", awb, chat_id, day.isoformat(), slot)
+    add_event(awb, "delivery_planned", f"{day} {slot} (sample data)")
+    return awb
+
+
+def work_on_visits():
+    for v in rows("SELECT awb FROM visits WHERE status='planned'"):
+        work_on_visit(v["awb"])
+
+
+def visit_result(awb, delivered, reason="CUSTOMER_NOT_REACHABLE"):
+    """
+    What the driver reports (a button in the console). After a failure the pilot part takes over:
+    a new failed parcel is made in the practice TMS and its chat is opened.
+    """
+    visit = visit_of(awb)
+    _, ship = load_chat(visit["conversation_id"])
+    if delivered:
+        run("UPDATE visits SET status='delivered' WHERE awb=?", awb)
+        add_event(awb, "delivered", "simulated")
+        return ""
+    chat_id = "" if has_opted_out(ship["phone"]) else new_test_parcel(reason, ship["lang"], ship["name"])
+    run("UPDATE visits SET status='failed' WHERE awb=?", awb)
+    add_event(awb, "delivery_failed", f"simulated: {REASON[reason]}. " + ("The after-failure chat is open" if chat_id else "No chat, the customer said STOP"))
+    return chat_id
+
+
+# ---------------------------------------------------------------------------
+# 12  Background worker: polls the TMS, retries writes, sends reminders
 # ---------------------------------------------------------------------------
 
 _stop, _open_lock = threading.Event(), threading.Lock()
@@ -1740,7 +2039,7 @@ def worker():
     run("UPDATE writes SET status='waiting' WHERE status='sending'")   # claimed when the server stopped
     next_poll = 0
     while not _stop.wait(10):
-        jobs = [retry_writes, send_reminders]
+        jobs = [retry_writes, send_reminders, work_on_visits]
         if TMS_API_KEY and time.monotonic() >= next_poll:
             jobs.append(sync_ndrs)
             next_poll = time.monotonic() + POLL_SECONDS
@@ -1762,7 +2061,7 @@ def register_webhook():
 
 
 # ---------------------------------------------------------------------------
-# 12  API: test endpoints and webhook
+# 13  API: test endpoints and webhook
 # ---------------------------------------------------------------------------
 
 api = FastAPI()
@@ -1837,11 +2136,13 @@ def health():
 
 
 # ---------------------------------------------------------------------------
-# 13  Screens: customer chat and ops console (Streamlit)
+# 14  Screens: customer chat and ops console (Streamlit)
 # ---------------------------------------------------------------------------
 
 STATUS = {None: "Not contacted", "open": "Waiting for customer", "saving": "Saving to TMS", "resolved": "Resolved",
-          "with_team": "Needs the team", "opted_out": "Opted out", "closed": "Closed politely"}
+          "with_team": "Needs the team", "opted_out": "Opted out", "closed": "Closed politely", "before": "Before delivery"}
+VISIT = {"planned": "Waiting for an answer", "confirmed": "Customer said yes", "driver_goes": "Driver goes anyway", "with_team": "Needs the team",
+         "delivered": "Delivered", "failed": "Failed"}
 REASON = {"CUSTOMER_NOT_REACHABLE": "Not reachable", "ADDRESS_ISSUE": "Address issue", "FUTURE_DELIVERY_REQUESTED": "Later delivery",
           "CUSTOMER_REFUSED": "Refused", "COD_NOT_READY": "Cash not ready"}
 OUTCOME = {None: "", "reattempt": "Delivery booked", "address": "Address fixed", "prepaid": "Switched to prepaid", "rto": "Return confirmed",
@@ -1853,6 +2154,7 @@ SELECT s.awb, s.brand, s.reason, s.city, s.outcome, s.attempted_at, s.resolved_a
        c.id AS chat, c.status, c.human, c.created_at AS contacted_at, COALESCE(c.lang, s.lang) AS lang
 FROM shipments s
 LEFT JOIN conversations c ON c.rowid = (SELECT MAX(rowid) FROM conversations WHERE awb = s.awb)
+WHERE s.tenant_id != 'sample'     -- made-up parcels must not change the real numbers
 ORDER BY COALESCE(c.waiting_since, '') DESC, s.attempted_at DESC"""
 
 
@@ -1886,10 +2188,12 @@ def screens():
 
 
 def bubbles(st, chat_id, for_desk=False):
-    who = {"customer": ("user", "👤"), "agent": ("assistant", "🤖"), "desk": ("assistant", "🧑‍💼")}
+    who = {"customer": ("user", "👤"), "agent": ("assistant", "🤖"), "desk": ("assistant", "🧑‍💼"), "call": ("assistant", "📞")}
     for m in rows("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", chat_id):
         role, icon = who[m["sender"]]
         with st.chat_message(role, avatar=icon):
+            if m["sender"] == "call":
+                st.caption("Simulated call. A real one would say this:")
             st.text(m["text"])               # plain text: a customer can't put links or HTML on the desk's screen
             if for_desk:
                 st.caption(f"{m['sender']} · {m['at'][11:16]}")
@@ -1912,6 +2216,15 @@ def home_screen(st):
                     st.rerun()
                 except TMSError as e:
                     st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
+    with left.container(border=True):
+        st.subheader("Before a delivery (sample data)")
+        st.caption("A made-up parcel, planned for the next delivery day. Our agent asks first if you will be there.")
+        first = st.selectbox("Language", ["en", "hi", "ta"], format_func=LANGUAGE.get, key="before_lang")
+        if st.button("Get the first message"):
+            awb = plan_sample_visit(min(d for d in open_days() if d > now().date()), language=first)
+            work_on_visit(awb, right_now=True)
+            st.query_params["chat"] = visit_of(awb)["conversation_id"]
+            st.rerun()
     with right.container(border=True):
         st.subheader("Ops console")
         with st.form("login"):
@@ -1924,10 +2237,10 @@ def home_screen(st):
                 st.error("Wrong password.")
 
 
-def new_test_parcel(reason, language):
+def new_test_parcel(reason, language, name="Test Customer"):
     tenant_id = tenant_for(TMS_API_KEY)
     tms = tms_for(tenant_id)
-    made = tms.call("POST", "/v1/sandbox/ndr", {"reason_code": reason, "language": language, "customer_name": "Test Customer"},
+    made = tms.call("POST", "/v1/sandbox/ndr", {"reason_code": reason, "language": language, "customer_name": name},
                     idem_key=secrets.token_hex(8))
     made = made.get("data") or made.get("ndr") or made
     ship = save_shipment(made if made.get("customer") else tms.ndr(made["awb"]), tenant_id)
@@ -1946,11 +2259,34 @@ def customer_screen(st, chat_id):
         bubbles(st, chat_id)
 
     live()
+    if conv["before"]:
+        text = before_buttons(st, chat_id, ship)
+        if text:
+            customer_says(chat_id, text)
+            st.rerun()
     text = st.chat_input("Type a message in any language", max_chars=1000)
     if text:
         with st.spinner("Dellivery is typing..."):
             customer_says(chat_id, text)
         st.rerun()
+
+
+def before_buttons(st, chat_id, ship):
+    """Demo helpers: answer the simulated call, or don't answer at all and see what happens."""
+    visit = visit_of(ship["awb"])
+    if visit["status"] != "planned":
+        return ""
+    last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", chat_id)
+    if last and last["sender"] == "call":
+        yes, no = st.columns(2)
+        if yes.button("Press 1: I will be there"):
+            return "yes"
+        if no.button("Press 2: another time"):
+            return "no"
+    if st.button("Don't answer (jump to the next step)", help="Only for the demo. In real life the next step waits for its time."):
+        work_on_visit(ship["awb"], right_now=True)
+        st.rerun()
+    return ""
 
 
 def console_screen(st):
@@ -1987,7 +2323,10 @@ def console_screen(st):
         cell.metric(label, value)
     st.caption("Rescued = contacted parcels with a booked delivery, a fixed address or a switch to prepaid. Numbers follow the filters.")
 
-    live_tab, reason_tab, write_tab, brand_tab, ai_tab = st.tabs(["Live list", "Results by reason", "TMS writes", "Brand settings", "AI check"])
+    live_tab, before_tab, reason_tab, write_tab, brand_tab, ai_tab = st.tabs(
+        ["Live list", "Before delivery", "Results by reason", "TMS writes", "Brand settings", "AI check"])
+    with before_tab:
+        before_screen(st)
     with live_tab:
         left, right = st.columns([3, 2])
         with left:
@@ -2017,6 +2356,63 @@ def console_screen(st):
         brand_settings(st, sorted({s["brand"] for s in everything if s["brand"]}))
     with ai_tab:
         ai_check(st)
+
+
+def before_screen(st):
+    st.info("Sample data. The practice TMS only lists parcels that have failed, so these planned deliveries are made up, and the calls are simulated. "
+            "The numbers at the top of the page don't include them.")
+    visits = rows("""SELECT v.*, s.name, s.brand, s.city, s.lang FROM visits v JOIN shipments s ON s.awb=v.awb ORDER BY v.day DESC, v.slot, v.rowid DESC""")
+    count = lambda *states: sum(v["status"] in states for v in visits)
+    cells = st.columns(5)
+    for cell, (label, value) in zip(cells, [("Planned deliveries", len(visits)), ("Customer said yes", count("confirmed")), ("Waiting for an answer", count("planned")),
+                                            ("Moved before the trip", sum(e["n"] for e in rows("SELECT COUNT(DISTINCT awb) n FROM events WHERE kind='trip_moved'"))),
+                                            ("Driver goes anyway", count("driver_goes"))]):
+        cell.metric(label, value)
+    if st.button("Make 5 sample deliveries"):
+        for _ in range(5):
+            plan_sample_visit()
+        st.rerun()
+    left, right = st.columns([3, 2])
+    with left:
+        picked = st.dataframe([{"AWB": v["awb"], "Day": day_name(date.fromisoformat(v["day"]), "en"), "Slot": v["slot"], "Status": VISIT[v["status"]],
+                                "Tries": f"{v['tries']} of {len(CONTACTS)}", "Moved": v["moves"], "Customer": v["name"], "City": v["city"], "Language": LANGUAGE.get(v["lang"])}
+                               for v in visits], hide_index=True, on_select="rerun", selection_mode="single-row", key="visits")
+        st.caption(f"Places taken (limit {SLOT_LIMIT} per city, day and slot; set with SLOT_LIMIT)")
+        st.dataframe(rows("""SELECT s.city, v.day, v.slot, COUNT(*) AS planned FROM visits v JOIN shipments s ON s.awb=v.awb
+                             WHERE v.status IN ('planned','confirmed','driver_goes') GROUP BY 1,2,3 ORDER BY 2,1,3"""), hide_index=True)
+    with right:
+        index = picked.selection.rows
+        if not index or index[0] >= len(visits):
+            st.caption("Pick a delivery to see its chat.")
+            return
+        visit = visits[index[0]]
+        if visit["status"] == "planned" and st.button("Play the next step now", type="primary", help="Doesn't wait for the clock"):
+            work_on_visit(visit["awb"], right_now=True)
+            st.rerun()
+        if visit["status"] in ("confirmed", "driver_goes"):
+            done, failed = st.columns(2)
+            if done.button("Driver: delivered"):
+                visit_result(visit["awb"], True)
+                st.rerun()
+            reason = failed.selectbox("Failed because", list(REASON), format_func=REASON.get)
+            if failed.button("Driver: failed", disabled=not TMS_API_KEY):
+                try:
+                    st.session_state.opened = visit_result(visit["awb"], False, reason)
+                    st.rerun()
+                except TMSError as e:
+                    st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
+        chat_tab, time_tab = st.tabs(["Chat", "Timeline"])
+        with chat_tab, st.container(height=400):
+            bubbles(st, visit["conversation_id"], for_desk=True)
+        with time_tab:
+            timeline(st, visit["awb"])
+
+
+def timeline(st, awb):
+    for e in rows("SELECT * FROM events WHERE awb=? ORDER BY id DESC", awb):
+        st.markdown(f"**{e['kind'].replace('_', ' ')}** · {e['at'][:16].replace('T', ' ')}")
+        if e["detail"]:
+            st.caption(e["detail"])
 
 
 def ai_check(st):
@@ -2081,10 +2477,7 @@ def parcel_panel(st, awb):
                 st.error(problem) if problem else st.rerun()
         st.page_link(f"{PUBLIC_URL or ''}/?chat={chat['id']}" if PUBLIC_URL else f"http://localhost:8000/?chat={chat['id']}", label="Open the customer's view", icon="📱")
     with time_tab:
-        for e in rows("SELECT * FROM events WHERE awb=? ORDER BY id DESC", awb):
-            st.markdown(f"**{e['kind'].replace('_', ' ')}** · {e['at'][:16].replace('T', ' ')}")
-            if e["detail"]:
-                st.caption(e["detail"])
+        timeline(st, awb)
     with act_tab:
         desk_actions(st, ship, chat)
 
