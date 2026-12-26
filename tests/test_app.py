@@ -250,7 +250,7 @@ def test_timeline():
     chat, _ = start(parcel())
     say(chat, "tomorrow evening", "yes")
     kinds = [e["kind"] for e in app.rows("SELECT kind FROM events WHERE awb='A1' ORDER BY id")]
-    assert kinds == ["contacted", "reattempt_scheduled"]
+    assert kinds == ["delivery_failed", "contacted", "customer_replied", "customer_replied", "reattempt_scheduled"]
 
 
 # -- M6: safety ----------------------------------------------------------------

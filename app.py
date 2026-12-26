@@ -1092,6 +1092,7 @@ def customer_says(conversation_id, text):
     with chat_lock(conversation_id):
         conv, ship = load_chat(conversation_id)
         add_message(conv, "customer", text)
+        add_event(ship["awb"], "customer_replied")
         if has_opted_out(ship["phone"]):
             return []                                  # Legal: after STOP we never answer again
         conv["waiting_since"], conv["reminded_at"] = stamp(), None
@@ -1507,16 +1508,27 @@ def hand_to_team(conv, ship, why):
 # 10  Start a chat, remind, hand over, take over
 # ---------------------------------------------------------------------------
 
+def to_ist(utc_text):
+    """The TMS writes times in UTC, the desk reads them in Indian time."""
+    try:
+        return datetime.fromisoformat(utc_text.replace("Z", "+00:00")).astimezone(IST).isoformat(timespec="seconds")
+    except (AttributeError, ValueError):
+        return stamp()
+
+
 def save_shipment(n, tenant_id):
     """Store one NDR from the TMS. If we know the parcel already, only the attempt is updated."""
     customer, address = n.get("customer") or {}, n.get("address") or {}
     item = ", ".join(i.get("name", "") for i in n.get("items") or [])
+    if not row("SELECT 1 FROM shipments WHERE awb=? AND attempt_no=?", n["awb"], n.get("attempt_no") or 1):
+        run("INSERT INTO events (awb, at, kind, detail) VALUES (?,?,'delivery_failed',?)", n["awb"], to_ist(n.get("attempted_at")),
+            f"attempt {n.get('attempt_no') or 1}, courier wrote: {n.get('courier_remark')}")
     run("""INSERT INTO shipments (awb, tenant_id, ndr_id, brand, reason, remark, attempt_no, attempted_at, cod_amount,
              payment_mode, name, phone, lang, line1, landmark, city, pincode, item, first_seen)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(awb) DO UPDATE SET attempt_no=excluded.attempt_no, attempted_at=excluded.attempted_at""",
         n["awb"], tenant_id, n.get("ndr_id"), n.get("brand"), n.get("reason_code"), n.get("courier_remark"), n.get("attempt_no") or 1,
-        n.get("attempted_at"), n.get("cod_amount"), (n.get("payment_mode") or "COD").upper(), customer.get("name"), customer.get("phone"),
+        to_ist(n.get("attempted_at")), n.get("cod_amount"), (n.get("payment_mode") or "COD").upper(), customer.get("name"), customer.get("phone"),
         customer.get("preferred_language"), address.get("line1"), address.get("landmark"), address.get("city"), address.get("pincode"), item, stamp())
     return row("SELECT * FROM shipments WHERE awb=?", n["awb"])
 

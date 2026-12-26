@@ -1,0 +1,71 @@
+# Discovery note: NDR rescue pilot for Dellivery
+
+*Sources: client brief, kick-off call, 2,000 failed-delivery events (12 to 17 Dec) and 300 sample chats from the pilot pack.*
+
+## The problem in one paragraph
+
+About 18% of cash-on-delivery parcels fail on the first try. A 40-person desk phones customers from a spreadsheet and reaches about 35% of them, usually after the parcel is already marked for return. Each return costs the brand ₹150 to ₹200, and brands are leaving over it. The parcel is mostly not unwanted: in the pilot data only 13% of failures are refusals. The other 87% are a missed courier, a bad address, no cash or "come later", and one short chat can fix those.
+
+| Why the delivery failed | Share of 2,000 events | What usually fixes it |
+|---|---|---|
+| Customer not reachable | 38% | a new day and time |
+| Address issue | 23% | house number, landmark, pincode |
+| Asked for a later date | 14% | a new day and time |
+| Refused, or "not ordered" | 13% | a return, without an argument |
+| Cash not ready | 12% | prepaid, or a new day |
+
+## Who uses it
+
+- **Customers.** They write Hinglish in the north, Tamil in Tamil Nadu, Hindi script in UP and Bihar. The TMS has no language for 31% of them, so the agent must notice it from their reply.
+- **NDR desk (Fatima's team).** They need every chat on one screen and the power to step in.
+- **Head of operations (Ritu).** She wants to see how many parcels were rescued and what one rescue costs.
+- **TMS team (Karan).** Their system is limited to 30 calls a minute and fails at times. We must not break it.
+
+## Today and with the agent
+
+| Today | With the agent |
+|---|---|
+| Spreadsheet, phone calls, 35% reached | Every failure gets a chat, in the customer's language |
+| Reached after the return is already marked | Target: first message within 30 minutes |
+| A person types the outcome | The agent reads it back, gets a "yes", writes it to the TMS once |
+| Nobody sees the whole picture | One console: list, chats, timeline, numbers |
+
+## How we measure success (4 weeks)
+
+| Metric | Now | Target | How we count it |
+|---|---|---|---|
+| RTO rate, pilot brands | 31% | below 24% | returned / shipped, from the TMS |
+| Re-attempt success | not given | above 70% | delivered / re-attempts we booked |
+| Median time to resolve | not given | under 2 hours | first message to written outcome |
+| Cost per rescued parcel | not given | below ₹10 | AI plus message fees / rescued |
+
+The console shows "rescued" (booked, address fixed or prepaid) from day one. **A booked re-attempt is not yet a delivery.** RTO rate and re-attempt success need the TMS delivery result some days later, so we should agree on that feed in week 1.
+
+## In scope
+
+Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover.
+
+## Not in scope for the pilot
+
+- **Phone calls and WhatsApp itself.** The chat is a web page. WhatsApp needs a business account and approved templates.
+- **Refunds, discounts, complaints about the product.** Nobody may promise them, so a person gets these chats.
+- **Moving a re-attempt that is already booked.** The desk does that, because a double booking gets the courier penalised.
+- **Settings per brand.** Useful, but the same rules hold for all ten brands today.
+
+## Risks and what we do
+
+| Risk | What we do |
+|---|---|
+| The same parcel is booked twice (it happened last quarter) | One key per change, sent again on every retry. A second booking for the same attempt is blocked |
+| The TMS is slow or down | Save the change first, retry, and tell the customer honestly that it is not saved yet |
+| Phone numbers or addresses reach an AI provider | Addresses are read on our server. The AI gets `[ADDRESS]` and `[PHONE]` |
+| A promise of a discount (it cost a brand money last year) | The AI never writes to the customer, only fixed sentences do. The desk is blocked from it too |
+| A customer who said STOP is messaged again | The number is blocked on our side first, then in the TMS |
+| The AI misreads a message | Nothing is written without a "yes" to a full read-back |
+
+## Questions for Ritu and Karan
+
+1. Half of the events are between 9 PM and 9 AM. Do we message at night, or wait for the morning? The 30-minute goal and "we don't spam" pull in different directions.
+2. What hours do morning, afternoon and evening mean for the courier? We assumed that a slot today closes at 10 AM, 2 PM and 6 PM.
+3. After an address fix, does the courier go out again by himself, or must we book the re-attempt too? Today we save the address and then offer a day.
+4. Does STOP cover one parcel or every parcel of that number? We took the safe reading: every parcel.
