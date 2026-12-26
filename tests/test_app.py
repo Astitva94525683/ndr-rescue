@@ -102,7 +102,7 @@ def test_bad_pincode_is_rejected_then_address_is_saved():
     assert "411021" in say(chat, "Sorry, 411021 hai")         # read back before saving
     say(chat, "Haan sahi hai")
     assert tms.writes == [{"awb": "A1", "action": "address", "line1": "Flat 302, Shanti Apartments, Sector 21",
-                           "landmark": "SBI ATM", "city": "Bengaluru", "pincode": "411021"}]
+                           "landmark": "SBI ATM", "city": "Pune", "pincode": "411021"}]
 
 
 def test_pincode_that_dellivery_does_not_serve():

@@ -422,13 +422,13 @@ WORDS = {   # what the customer says -> what it means
     "prepaid": any_of(r"(?:can i )?pay(?:ment)? online(?: instead)?|pay (?:it )?now|(?:i will |i'll )?pay (?:by|via|through|with|using) (?:upi|card|gpay|phonepe|paytm)|online (?:pay(?:ment)?|de ?doo?nga|de ?doo?ngi)|"
                       r"(?:send (?:me )?)?(?:a |the )?(?:(?:upi|payment|pay) )?link(?: (?:bhejo|bhej do|bhej dijiye|bhejiye|send karo|anuppunga))?|(?:abhi )?pay kar(?:ta|ti|unga|ungi|doonga|dunga|dungi)? ?(?:hoon|hu|hun)?|upi|prepaid|g ?pay|google pay|phone ?pe|paytm|net ?banking|credit card|debit card|online|"
                       r"ऑनलाइन (?:भुगतान|पेमेंट|पैसे)|ऑनलाइन|यूपीआई|(?:पेमेंट |भुगतान )?लिंक(?: भेज(?:िए| दो| दीजिए))?|प्रीपेड|ஆன்லைனில்|ஆன்லைன்|யுபிஐ|(?:பேமெண்ட் )?லிங்க்(?: அனுப்புங்க(?:ள்)?)?"),
-    "address_ok": any_of(r"(?:the |my |same )?(?:address|addr|pata) (?:is |hai |to |toh )?(?:already |only |bilkul |ekdum )?(?:right|correct|same|fine|ok|okay|sahi|theek|thik)(?: hi)?(?: hai| only)?|same address|"
+    "address_ok": any_of(r"(?:the |my |same )?(?:address|addr|pata|pin ?code) (?:is |hai |to |toh )?(?:already |only |bilkul |ekdum )?(?:right|correct|same|fine|ok|okay|sahi|theek|thik)(?: hi)?(?: hai| only)?|same address|"
                          r"पता (?:तो )?(?:बिल्कुल )?(?:सही|ठीक)(?: ही)? है|முகவரி (?:சரி|சரியானது|சரியாகத்தான்)"),
     "address": any_of(r"address|addr|pata galat|pin ?code|landmark|पता|पिनकोड|पिन कोड|முகவரி|பின்கோடு|mugavari|mukavari|addressu"),
     "delivery": any_of(r"(?:i )?want it|deliver(?: it| again| karo| kar do| kardo)?|re-?deliver|send (?:it|again)|come(?: again)?|re-?attempt|chahiye|bhej ?(?:do|dena|dijiye|na)|"
                        r"aa ?ja(?:o|na|iye|yiye)|aa jaana|aana|le aa(?:o|na)|de (?:do|dena|jao|jana)|चाहिए|आ (?:जाइए|जाओ|जाना|सकते)|आइए|आना|भेज (?:दीजिए|दो|दें|देना)|भेजिए|दे (?:दीजिए|दो|देना|जाइए)|"
                        r"வேண்டும்|வேணும்|வாருங்கள்|வாங்க|வரலாம்|அனுப்புங்கள்|அனுப்புங்க|கொடுங்கள்|கொண்டு வாருங்கள்|venum|vaa?nga|vara?laam|anuppunga|kudunga"),
-    "human": any_of(r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|manager|supervisor|complaint|"
+    "human": any_of(r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|agent|manager|supervisor|complaint|"
                     r"kisi se baat|insaan se|baat kar(?:ni|na|ao|wao)(?: hai)?|किसी से बात|इंसान से|मैनेजर|शिकायत|बात कर(?:नी|ाओ|ाइए)|மனிதரிடம்|மேனேஜர்|புகார்|யாரிடமாவது பேச|pesanum"),
     "received": any_of(r"already (?:received|got|delivered)(?: it)?|(?:have|i) (?:received|got) (?:it|the (?:order|parcel))|(?:parcel |order )?mil (?:gaya|chuka)(?: hai)?|मिल (?:गया|चुका)|கிடைத்துவிட்டது|கிடைத்தது|வந்துவிட்டது|vandhuduchu"),
     "abusive": any_of(r"idiots?|stupid|useless|worst(?: company| service)?|go to hell|bloody|f+u+c+k\w*|shit|bastards?|bullshit|nonsense|bekaa?r|bakwaa?s|paa?gal|gadh?[ae]|kamin[ae]|chutiy\w*|saal[ae]|haraa?mi|bhenchod|madarchod|"
@@ -504,6 +504,11 @@ CITIES = {"Mumbai": "mumbai|bombay|मुंबई|மும்பை", "Delhi":
 SMALL_TALK = any_of(r"ok|okay|na|please|pls|plz|thanks|thank|you|bhai|bhaiya|sir|madam|yaar|ji|anna|only|this|that|is|it|right|correct|hai|the")
 
 
+# First three digits of the pincode, from the 2,000 pilot parcels
+CITY_OF_PIN = {"400": "Mumbai", "110": "Delhi", "560": "Bengaluru", "411": "Pune", "600": "Chennai", "641": "Coimbatore", "500": "Hyderabad",
+               "226": "Lucknow", "800": "Patna", "302": "Jaipur"}
+
+
 def split_address(text, asked=""):
     """
     Take the address out of a message, with patterns only (no AI).
@@ -565,8 +570,9 @@ def split_address(text, asked=""):
             rest = replace_loose(safe, best, " [ADDRESS] ")
         elif asked == "landmark" and "landmark" not in found and "pincode" not in found:
             # We asked for a landmark and got plain words back: they are the landmark
-            words = LEAD_IN.sub("", rest).strip(" .,!-")
-            if len(words) > 2 and not read_rules(words)["sure"]:
+            words, seen = LEAD_IN.sub("", rest).strip(" .,!-"), read_rules(rest)
+            means_something_else = any(v for k, v in seen.items() if k != "sure")
+            if 2 < len(words) and len(words.split()) <= 8 and not means_something_else and "?" not in rest:
                 found["landmark"], rest = words, "[LANDMARK]"
     if "line1" not in found and "city" in found and "pincode" not in found:
         found.pop("city")
@@ -866,6 +872,16 @@ TEXT = {
     "hinglish": "Poora address bhejiye: ghar ya flat number, gali aur area, landmark, aur 6 digit ka pincode.",
     "hi": "कृपया पूरा पता भेजिए: घर या फ्लैट नंबर, गली और इलाका, लैंडमार्क, और 6 अंकों का पिनकोड।",
     "ta": "முழு முகவரியை அனுப்புங்கள்: வீடு அல்லது பிளாட் எண், தெரு, பகுதி, லேண்ட்மார்க், 6 இலக்க பின்கோடு."},
+"ask_fix_pincode": {
+    "en": "The pincode does not match this address. Please send the correct 6-digit pincode, or the full address if it has changed.",
+    "hinglish": "Pincode is address se match nahi karta. Sahi 6 digit ka pincode bhejiye, ya address badla hai toh poora address.",
+    "hi": "पिनकोड इस पते से मेल नहीं खाता। कृपया सही 6 अंकों का पिनकोड भेजिए, या पता बदला है तो पूरा पता।",
+    "ta": "பின்கோடு இந்த முகவரியுடன் பொருந்தவில்லை. சரியான 6 இலக்க பின்கோடு அனுப்புங்கள், முகவரி மாறியிருந்தால் முழு முகவரி அனுப்புங்கள்."},
+"ask_fix_landmark": {
+    "en": "The courier needs a landmark. What is near your house? If the address has changed, please send the full address.",
+    "hinglish": "Courier ko landmark chahiye. Aapke ghar ke paas kya hai? Address badla hai toh poora address bhejiye.",
+    "hi": "कूरियर को लैंडमार्क चाहिए। आपके घर के पास क्या है? पता बदला है तो पूरा पता भेजिए।",
+    "ta": "கூரியருக்கு லேண்ட்மார்க் தேவை. உங்கள் வீட்டிற்கு அருகில் என்ன உள்ளது? முகவரி மாறியிருந்தால் முழு முகவரி அனுப்புங்கள்."},
 "ask_landmark": {
     "en": "Which landmark is near the address? If there is none, reply \"no landmark\".",
     "hinglish": "Address ke paas kaunsa landmark hai? Agar nahi hai toh \"no landmark\" likhein.",
@@ -1141,7 +1157,8 @@ def decide(conv, ship, seen):
     if seen["abusive"]:
         if conv["stage"] == "closed":
             return []                                  # we said goodbye already, no argument
-        conv["stage"], conv["status"] = "closed", "closed"
+        if conv["stage"] != "done":                    # a booked delivery stays booked, even after a rude word
+            conv["stage"], conv["status"] = "closed", "closed"
         add_event(ship["awb"], "closed_politely", "abusive message")
         set_outcome(ship, "closed_politely")
         return [say("abuse_close")]
@@ -1162,7 +1179,7 @@ def decide(conv, ship, seen):
     conv["unclear"] += 1
     if conv["unclear"] >= 4:                           # we are going in circles
         return hand_to_team(conv, ship, "the agent did not understand 4 messages in a row")
-    return [say("off_topic" if seen["question"] == "other" or not seen["sure"] else "unclear"), ask_again(conv, ship)]
+    return [say("off_topic" if seen["question"] == "other" else "unclear"), ask_again(conv, ship)]
 
 
 def new_details(d, seen):
@@ -1226,6 +1243,7 @@ def next_step(conv, ship):
         return list(lines)
 
     if "reattempt" in d["want"] and "reattempt" in d.get("done", []):
+        conv["stage"] = "done"
         booked = d["booked"]
         d["want"].remove("reattempt")
         if (d.get("day"), d.get("slot")) != (booked["day"], booked["slot"]):
@@ -1300,7 +1318,7 @@ def check_address(conv, ship):
             bad, d["asked"] = d.pop("pincode"), "pincode"
             return [say("no_service", pincode=bad)]
         d["pincode_ok"] = True
-        d["city"] = answer["city"] or d.get("city") or ship["city"]
+        d["city"] = answer["city"] or CITY_OF_PIN.get(d["pincode"][:3]) or d.get("city") or ship["city"]
     if "landmark" not in d:
         if not d.get("landmark_asked"):
             d["landmark_asked"], d["asked"] = True, "landmark"
@@ -1321,7 +1339,8 @@ def look_up_pincode(tenant_id, pincode):
 
 
 def full_address(d):
-    return ", ".join(x for x in (d["line1"], d.get("landmark") and f"({d['landmark']})", f"{d['city']} {d['pincode']}") if x)
+    landmark = f" (landmark: {d['landmark']})" if d.get("landmark") else ""
+    return f"{d['line1']}{landmark}, {d['city']} {d['pincode']}"
 
 
 def summary(conv, ship):
@@ -1433,9 +1452,10 @@ def keep_result(ship, action, body):
 
 
 def set_outcome(ship, outcome):
-    """The strongest result wins: a booked delivery says more than a changed address."""
+    """The strongest result wins: a booked delivery says more than a changed address or a rude goodbye."""
+    strength = {None: 0, "no_reply": 1, "closed_politely": 1, "opt_out": 1, "address": 2, "prepaid": 2, "reattempt": 3, "rto": 4}
     before = row("SELECT outcome FROM shipments WHERE awb=?", ship["awb"])["outcome"]
-    if before == "reattempt" and outcome in ("address", "prepaid"):
+    if strength[outcome] < strength[before]:
         return
     resolved = stamp() if outcome in RESCUED + ("rto",) else None
     run("UPDATE shipments SET outcome=?, resolved_at=COALESCE(resolved_at, ?) WHERE awb=?", outcome, resolved, ship["awb"])
@@ -1491,8 +1511,7 @@ def stop_messages(conv, ship):
     run("INSERT OR IGNORE INTO opt_outs VALUES (?,?)", phone_hash(ship["phone"]), stamp())
     conv["stage"], conv["status"] = "stopped", "opted_out"
     add_event(ship["awb"], "opted_out", "customer said STOP")
-    if not row("SELECT outcome FROM shipments WHERE awb=?", ship["awb"])["outcome"]:
-        set_outcome(ship, "opt_out")
+    set_outcome(ship, "opt_out")
     write_back(ship, conv["id"], "opt_out", {})
     return [t("stopped", conv["lang"], ship)]
 
@@ -1546,7 +1565,11 @@ def start_chat(ship):
         add_event(ship["awb"], "not_contacted", "this number opted out")
         return conv["id"], []
     question = {"ADDRESS_ISSUE": "ask_line1", "CUSTOMER_REFUSED": "ask_still_want", "COD_NOT_READY": "ask_cod"}.get(ship["reason"], "ask_day_slot")
-    conv["draft"]["asked"] = {"ask_line1": "line1", "ask_day_slot": "day_slot"}.get(question, "choose")
+    if question == "ask_line1":                       # the courier's remark says which part is wrong
+        remark = (ship["remark"] or "").lower()
+        question = "ask_fix_pincode" if "pincode" in remark else "ask_fix_landmark" if "landmark" in remark else question
+    conv["draft"]["asked"] = {"ask_line1": "line1", "ask_fix_pincode": "pincode", "ask_fix_landmark": "landmark",
+                              "ask_day_slot": "day_slot"}.get(question, "choose")
     booked = row("SELECT body FROM writes WHERE awb=? AND action='reattempt' AND status!='refused'", ship["awb"])
     if booked:                                        # a second chat must not book a second time
         body = json.loads(booked["body"])
