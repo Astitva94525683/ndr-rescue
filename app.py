@@ -3069,8 +3069,9 @@ LANGUAGE = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish", "ta": "Tamil
 
 LIST_SQL = """
 SELECT s.awb, s.brand, s.reason, s.city, s.outcome, s.attempted_at, s.resolved_at, s.tenant_id, s.name,
-       c.id AS chat, c.status, c.human, c.created_at AS contacted_at, COALESCE(c.lang, s.lang) AS lang
+       c.id AS chat, c.status, c.human, c.created_at AS contacted_at, COALESCE(c.lang, s.lang) AS lang, k.day AS kept_day
 FROM shipments s
+LEFT JOIN kept_slots k ON k.awb = s.awb AND k.status = 'kept'
 LEFT JOIN conversations c ON c.rowid = (SELECT MAX(rowid) FROM conversations WHERE awb = s.awb)
 WHERE s.tenant_id != 'sample'     -- made-up parcels must not change the real numbers
 ORDER BY COALESCE(c.status, '') = 'with_team' DESC, COALESCE(c.waiting_since, '') DESC, s.attempted_at DESC"""     # who needs a person comes first
@@ -3695,7 +3696,7 @@ def console_screen(st):
     with live_tab:
         left, right = st.columns([3, 2])
         with left:
-            table = [{"AWB": s["awb"], "Status": [STATUS[s["status"]]], "With": "person" if s["human"] else "agent" if s["chat"] else "", "Result": OUTCOME.get(s["outcome"], s["outcome"]),
+            table = [{"AWB": s["awb"], "Status": [STATUS[s["status"]]], "With": "person" if s["human"] else "agent" if s["chat"] else "", "Result": f"Kept for {day_name(date.fromisoformat(s['kept_day']), 'en')}" if s["kept_day"] else OUTCOME.get(s["outcome"], s["outcome"]),
                       "Reason": REASON.get(s["reason"], s["reason"]), "Language": LANGUAGE.get(s["lang"], s["lang"]), "Brand": s["brand"], "City": s["city"],
                       "Failed at": (s["attempted_at"] or "")[:16].replace("T", " ")} for s in chosen]
             st.session_state.list_shown = [s["awb"] for s in chosen]
