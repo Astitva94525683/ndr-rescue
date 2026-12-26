@@ -13,14 +13,15 @@ Built for AccioJob India AI Open, Round 2 (Forward Deployed Engineer, Build).
 
 | What | Where |
 |---|---|
-| Live link | _added when it is deployed_ |
+| Live link | https://34-14-147-4.sslip.io |
 | Be a customer | start page, "Start the chat". It makes a fresh test parcel in the practice TMS |
 | Before a delivery | start page, "Get the first message". "Don't answer" jumps to the next step, so you don't have to wait a day |
+| A later day | in any chat, ask for Saturday, "whenever it's free" or a Sunday |
 | Ops console | start page, password in the table below |
 
 | Login | Password |
 |---|---|
-| Ops desk | _added when it is deployed_ |
+| Ops desk | _added on the day of the submission_ |
 
 ## Run it on your laptop
 
@@ -60,6 +61,7 @@ The second call answers only when the write to the TMS is finished.
 | M1 | Discovery note | done |
 | M2 | TMS client: retries with backoff, rate limit, pagination, idempotent writes | done |
 | M3 | Chat in four languages, one opening per failure reason, read-back, one reminder, polite close | done |
+| Extra | A day that is further away than the TMS allows: we keep the slot and book it later | done, see below |
 | M4 | Write-back and a timeline per parcel | done |
 | M5 | Ops console: live list, filters, chat view, takeover, metrics | done |
 | M6 | Safety: masking, no promises, STOP | done |
@@ -69,6 +71,23 @@ The second call answers only when the write to the TMS is finished.
 | Extra | Before the delivery: two messages, a call, then a new slot | done on **sample data** |
 | Extra | The call: a web page rings, speaks, listens and books a free slot | done **in the browser**, no phone is dialled |
 | Bonus | Voice call when there is no reply after a failure | not built |
+
+## When the customer wants another day
+
+The TMS takes a booking for today up to 3 days ahead, and never for a Sunday. The first version told the customer just that, and the customer was lost. Now the agent checks the wished day against the calendar and the limit per slot:
+
+| The customer says | The agent |
+|---|---|
+| a day in the next 3 days, with room | reads it back and books it after a "yes" |
+| a later day, up to 7 days ahead (`KEEP_DAYS`), with room | **keeps** the slot and says so: "It is not booked yet. I book it on Wednesday 30 Dec and confirm here." |
+| "Saturday or Sunday" | takes the one that works |
+| "whenever it's free" | offers the first free slot |
+| a full slot, or a Sunday | says why, and offers the closest free slot |
+| a day that is too far away | offers the last possible day, then a person of the desk |
+
+On the morning when the TMS opens the day, the worker books the kept slot, once, and tells the customer. If the TMS is down it tries again, and after a day the desk gets it too. After a STOP the slot is released, because the TMS takes no booking for that parcel any more. In the console a kept slot is **not** counted as rescued.
+
+The limit counts first deliveries, booked re-attempts and kept slots together, 20 per city, day and slot. The automated test chats (`/api/eval`) are the exception: for the 3 days that the TMS decides itself, our own limit doesn't turn them away, and they take no place away from others.
 
 ## Before the delivery: what is real and what is not
 
@@ -80,7 +99,7 @@ The second call answers only when the write to the TMS is finished.
 
 The console shows these parcels in their own tab. They are never counted in the pilot's numbers.
 
-**The call.** When both messages stay without an answer, the customer page shows **Answer the call**. A page opens that rings, speaks English, Hindi or Tamil, and listens. "Not today, Wednesday evening" is read back, and booked after a yes. If that slot is full, it offers the closest days with room. Use it on `localhost` or HTTPS and allow the microphone. Typing always works.
+**The call.** When both messages stay without an answer, the customer page shows **Answer the call**. A page opens that rings, speaks English, Hindi or Tamil, and listens. "Not today, Wednesday evening" is read back, and booked after a yes. If that slot is full, it offers the closest free one. Use it on `localhost` or HTTPS and allow the microphone. Typing always works.
 
 - **It follows the customer's language.** Who starts in English and goes on in Hindi gets Hindi back, in words and voice. Short words that fit several languages ("ok", "Monday evening") don't switch it.
 - **It answers questions about the order** (brand, item, amount, delivery day, last attempt) from the TMS data, then asks its own question again. For what the TMS doesn't tell us, such as the order date or the website, it says so and names the brand. The chat does the same.
@@ -96,7 +115,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 217 tests, no internet needed
+pytest -q                                                       # 261 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -116,6 +135,18 @@ The third row can be repeated in the ops console, tab "AI check", with the AI sw
 
 The sample chats repeat the same phrases, so rules are enough for them. The harder messages show where the AI is needed.
 
+## Put it online
+
+One small server on Google Cloud. In Cloud Shell:
+
+```bash
+git clone https://github.com/Astitva94525683/ndr-rescue && bash ndr-rescue/deploy/deploy.sh
+```
+
+[deploy.sh](deploy/deploy.sh) makes the server and asks for the OpenRouter key, which goes straight to the server. [server.sh](deploy/server.sh) installs the app there, with HTTPS.
+
+**It updates itself.** Every 5 minutes the server looks at the `main` branch of this repo. A new version is first started next to the running one, on an empty database. If it answers, it takes over, and if it then fails with the real settings, the old one comes back. Keys and chats stay, and it waits while a customer is writing. No GitHub key is on the server. `/api/health` shows which version runs. Off: `bash deploy.sh updates off`.
+
 ## Known limits
 
 - The chat is a web page, not WhatsApp.
@@ -123,12 +154,23 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 - The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees. For the voice OpenRouter reports no price with the answer, so the app estimates it from the length.
 - An address without commas or numbers can be split wrongly. That is why the agent reads it back before saving.
 - **The customer's voice leaves our server**, because a service has to turn it into text: with a key it goes through OpenRouter to a provider that doesn't collect it (`data_collection: deny`), without a key to the browser maker (Chrome to Google, Edge to Microsoft). A text can be masked, a voice can't. So the call never says a name or an address, asks people not to say theirs, and an address change goes to the chat. We can't stop a customer from saying one aloud.
-- Listening and speaking through OpenRouter were tested with a stand-in service and a pretend microphone, not yet with a real key and a real voice.
+- On the live link the call speaks English, Hindi and Tamil. The listening was tried there with recordings only, not yet with a person at a microphone. In that test it once wrote down an answer that nobody had given, so it now gets stricter instructions (`FIX-15`). Nothing changes without a "yes" to the read-back.
+- A kept slot is a promise from us, not from the courier. If the TMS refuses it later, we say sorry and the desk takes over. Whether a parcel may wait up to 7 days in the depot is a question for Dellivery.
+- "Next week" means its Monday until the customer names another day.
 - Without a key the call hears only the language of the button.
 - One password for the whole desk.
 - The limit of 20 deliveries per city, day and slot (`SLOT_LIMIT`) is our own guess. Dellivery has to give the real number.
 - We assume that the driver leaves at 10 AM, 2 PM and 6 PM.
 - Whether asking before the delivery lowers the failures is an idea to test, not a result.
+
+## Phase two: not built yet
+
+Two ideas by Astitva for the part before the delivery. Both decide what to do with a customer who doesn't answer.
+
+| Idea | How it would work | What it needs first |
+|---|---|---|
+| **Delivery score** | Like a credit score, made from past deliveries. Good score: the driver goes even without an answer. Bad score: another slot | the delivery history of each customer. It must not punish anybody for a courier's mistake |
+| **Nearby stops** | A silent customer with a middling score is still visited, if a stop within 500 m to 1 km has confirmed or has a good score. The driver is there anyway | the drivers' routes and the position of each address |
 
 ## AI usage log
 
@@ -138,6 +180,8 @@ The sample chats repeat the same phrases, so rules are enough for them. The hard
 | The "before the delivery" part | idea and rules by Astitva, code by Claude | Astitva worked out the plan: ask the day before, remind on the day, call an hour before, then move to the weekend with a limit per slot. Claude checked it against the client brief (no Sundays, 3 days ahead) and wrote it |
 | The call in the browser | idea by Astitva, research and code by Claude | Astitva wanted a call that can also change the slot. Claude compared phone services and proposed the browser, Astitva chose it |
 | Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
+| Later days | tested and asked for by Astitva, code by Claude | on the live link Astitva asked for "Saturday or Sunday" and got the same refusal twice. Astitva set the rule: check the day against the limit, agree if there is room, else offer the closest slot. Claude found the way to do it although the TMS takes only 3 days: keep the slot and book it later (`FIX-14`) |
+| Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |
 | The look of the screens | asked by Astitva, designed by Claude | Astitva wanted it more professional before the final test. Colors are in `.streamlit/config.toml`, the rest is `LOOK` in `app.py`. It was checked with drawn pictures of each page |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |
 | Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read, and writes down what a caller says. It never writes to a customer or to the TMS |

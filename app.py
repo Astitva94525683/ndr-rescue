@@ -1571,7 +1571,7 @@ def customer_says(conversation_id, text, spoken_in=""):
         if conv["before"] and conv["status"] in ("open", "resolved"):
             conv["status"] = "before"                  # section 11 looks after these chats, not send_reminders()
         reply, last = "\n".join(replies), row("SELECT text FROM messages WHERE conversation_id=? AND sender IN ('agent','desk') ORDER BY id DESC", conv["id"])
-        if reply and last and reply == last["text"] and (seen["promise"] or seen["question"] == "other"):   # FIX-14: never the same "no" twice in a row
+        if reply and last and reply == last["text"] and (seen["promise"] or reply.startswith(t("off_topic", conv["lang"], ship))):   # FIX-14: never the same "no" twice in a row
             reply = "\n".join(line for line in (t("same_again", conv["lang"], ship), ask_again(conv, ship)) if line)
         save_chat(conv)
         if reply:
@@ -1590,8 +1590,10 @@ def decide(conv, ship, seen):
     if seen["day"]:
         same = [to_date(day) for day in seen["or_days"] if to_date(day)]
         d["or_days"] = sorted({x.isoformat() for x in same} - refused) if wish in same else []
-    if not seen["day"] and d.get("day") in refused and conv["stage"] != "done" and d.get("asked") != "visit":
-        d.pop("day")                                   # "not Monday" while Monday was the wish: ask for another day
+    dropped = not seen["day"] and d.get("day") in refused and conv["stage"] != "done" and d.get("asked") != "visit"
+    if dropped:                                        # "not Monday" while Monday was the wish: ask for another day
+        d.pop("day")
+        seen["yes"], conv["stage"] = False, "collect"
 
     # 1. STOP comes before everything else
     if seen["stop"]:
@@ -1602,7 +1604,10 @@ def decide(conv, ship, seen):
         return tell_dates(conv, ship, seen["about"])
 
     # 2. "Yes" to "Is this correct?" is the only way anything is written to the TMS
-    changed = new_details(d, seen)
+    about_booking = d.get("booked") and "rto" not in d.get("done", []) and (seen["day"] or seen["slot"] or seen["delivery"])
+    if "reattempt" in d.get("done", []):               # "any time is fine" after a booking is no new wish
+        seen["day"], seen["slot"] = ("" if seen[k] == "any" else seen[k] for k in ("day", "slot"))
+    changed = new_details(d, seen) or dropped
     answer = answer_question(conv, ship, seen["question"]) if seen["question"] in FAQ else []
     if answer and seen["question"] != "amount":
         seen["yes"] = seen["delivery"] = False         # "ok, but where is it from?" is not a yes yet: answer, then ask again
@@ -1634,7 +1639,12 @@ def decide(conv, ship, seen):
         d["slot_said"] = True
     elif conv["before"] and seen["day"] and not d.get("slot_said"):
         d.pop("slot", None)                            # FIX-07: a new day kept the planned time without a word. Now we ask for it
+    wanted = list(d.get("want", []))
     update_draft(conv, ship, seen)
+    if conv["stage"] == "done" and not changed:
+        d["want"] = wanted
+    elif conv["stage"] != "collect" and d["want"] != wanted:
+        changed = True                                 # one more wish while we wait for the "yes": read everything back again
     wants_something = bool(d.get("want"))
     allowed = ["address", "reattempt"] if conv["before"] else brand_rules(ship["brand"])["actions"]
     not_allowed = [a for a in d.get("want", []) if a not in allowed]
@@ -1672,6 +1682,8 @@ def decide(conv, ship, seen):
         return answer + [ask_again(conv, ship)]
     if conv["stage"] == "confirm" and (seen["day"] or seen["slot"] or seen["delivery"]):
         return [ask_again(conv, ship)]                 # they said the same day again: that is no "yes" yet
+    if conv["stage"] == "done" and about_booking and conv["status"] in ("resolved", "kept"):
+        return slot_lines(ship, d["booked"], lang)     # "evening?" after the booking: say again what is booked
     if conv["stage"] == "done":
         return [say("thanks")] if seen["thanks"] or seen["yes"] or seen["no"] else [say("off_topic")]
     conv["unclear"] += 1
@@ -1718,7 +1730,8 @@ def tell_dates(conv, ship, about):
 def new_details(d, seen):
     """True if the message says something that is not in the draft yet."""
     day = to_date(seen["day"])
-    return bool((day and day.isoformat() != d.get("day")) or (seen["day"] == "any" and not d.get("day")) or (seen["slot"] and seen["slot"] not in (d.get("slot"), "any"))
+    return bool((day and day.isoformat() != d.get("day")) or seen["day"] == "any" or (seen["slot"] and seen["slot"] != d.get("slot") and (seen["slot"] != "any" or not d.get("slot")))
+                or ((seen["day"] or seen["slot"]) and "rto" in d.get("want", []))
                 or any(k in seen and seen[k] != d.get(k) for k in ("line1", "landmark", "pincode"))
                 or (seen["prepaid"] and "prepaid" not in d.get("want", []) + d.get("done", []))
                 or (seen["return"] and "rto" not in d.get("want", []) + d.get("done", []))
@@ -1748,9 +1761,14 @@ def update_draft(conv, ship, seen):
         want.add("reattempt")                          # "Do you still want it?" "Yes"
     elif seen["no"] and not want and not done and d.get("asked") == "choose" and ship["reason"] == "CUSTOMER_REFUSED" and conv["stage"] == "collect":
         want.add("rto")                                # "Do you still want it?" "No"
-    if seen["day"] and not (seen["day"] == "any" and d.get("day")):
-        d["day"] = to_date(seen["day"]).isoformat() if to_date(seen["day"]) else "any"
-    if seen["slot"]:
+    new_day = to_date(seen["day"]) and to_date(seen["day"]).isoformat() != d.get("day")
+    if seen["day"] == "any" and not (d.get("day") and not d.get("slot")):       # "whenever it's free". Not if we only asked for the time on a day
+        d["day"] = "any"
+        if seen["slot"] == "any":
+            d.pop("slot", None)
+    elif seen["day"] and seen["day"] != "any":
+        d["day"] = to_date(seen["day"]).isoformat()
+    if seen["slot"] and (seen["slot"] != "any" or not d.get("slot") or new_day):                 # "any time" alone doesn't undo a chosen time
         d["slot"] = seen["slot"]
     for key in ("line1", "landmark", "pincode", "city"):
         if key in seen:
@@ -1776,7 +1794,7 @@ def next_step(conv, ship):
         return list(lines)
 
     kept = kept_slot(ship["awb"])
-    if kept and "reattempt" in d["want"] and d["want"] == ["reattempt"] and (d.get("day"), d.get("slot")) == (kept["day"], kept["slot"]):
+    if kept and d["want"] == ["reattempt"] and (d.get("day"), d.get("slot")) == (kept["day"], kept["slot"]):
         d["want"], conv["stage"], conv["status"] = [], "done", "kept"
         return slot_lines(ship, kept, lang)            # they ask for the slot that we keep for them already
     if not kept and "reattempt" in d["want"] and "reattempt" in d.get("done", []):
@@ -1820,8 +1838,8 @@ def closest(free, wish, time, or_days=()):
     The free slot that is nearest to the customer's wish: first the other day that they named, then the fewest days away,
     then the nearest time. Two days equally far: Saturday, because most people are at home, else the later one.
     """
-    now_or_never = [f for f in free if f[0] != now().date()]       # nobody who wants another day is told "today"
-    options = free if wish == now().date() else now_or_never or free
+    not_today = [f for f in free if f[0] != now().date()]          # nobody who wants another day is told "today"
+    options = free if wish == now().date() else not_today or free
     clock = SLOTS.index(time) if time in SLOTS else 0
     return min(options, key=lambda f: (f[0].isoformat() not in or_days, abs((f[0] - wish).days), f[0].weekday() != 5, f[0] < wish, abs(SLOTS.index(f[1]) - clock)))
 
@@ -2238,7 +2256,7 @@ def book_kept_slots():
                 run("UPDATE kept_slots SET status='missed' WHERE awb=?", awb)
                 kept_problem(conv, ship, kept, reason)
                 continue
-            conv["status"] = "saving" if status == "waiting" else "resolved"
+            conv["stage"], conv["status"], d["asked"] = "done", "saving" if status == "waiting" else "resolved", "day_slot"
             if status == "done":
                 add_message(conv, "agent", "\n".join(done_lines("reattempt", d, conv["lang"], ship)))
             save_chat(conv)                            # still waiting: retry_writes() goes on and tells the customer

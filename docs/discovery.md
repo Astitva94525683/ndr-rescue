@@ -45,7 +45,9 @@ The console shows "rescued" (booked, address fixed or prepaid) from day one. **A
 
 Polling and webhook, a web chat in four languages, new slot, corrected address with pincode check, prepaid, return, opt-out, one reminder, write-back, timeline, console with human takeover, simple settings per brand.
 
-**Extra, on sample data: ask before the trip.** A message the day before, a reminder on the day, a call an hour before the driver leaves. Nobody answers: move the parcel to Saturday, or the latest allowed day, with a limit per slot. The TMS lists only failed parcels, so these deliveries are made up. The call runs in the browser: it speaks, listens and can book another slot, but no phone rings.
+**A later day than the TMS allows.** The TMS takes a re-attempt for today up to 3 days ahead. But who is away until Friday wants Saturday, and a flat "no" loses that customer. So we keep the slot, up to 7 days ahead, say honestly that it is kept and not booked, and book it on the first day that the TMS takes it. For a full day or a Sunday we offer the closest free slot.
+
+**Extra, on sample data: ask before the trip.** A message the day before, a reminder on the day, a call an hour before the driver leaves. Nobody answers: move the parcel to Saturday, or the latest allowed day, with a limit per slot. The TMS lists only failed parcels, so these deliveries are made up. The call runs in the browser, no phone rings.
 
 ## Not in scope for the pilot
 
@@ -56,7 +58,7 @@ Polling and webhook, a web chat in four languages, new slot, corrected address w
 ## Phase two ideas
 
 - **Delivery score:** past deliveries decide if a silent customer is visited. Needs a history that we don't have.
-- **Nearby stops:** still visit a silent customer who lives within 1 km of a confirmed stop. Needs the drivers' routes.
+- **Nearby stops:** still visit a silent customer with a middling score, if a stop within 500 m to 1 km has confirmed or has a good score. Needs the drivers' routes.
 
 ## Risks and what we do
 
@@ -66,6 +68,7 @@ Polling and webhook, a web chat in four languages, new slot, corrected address w
 | The TMS is slow or down | Save the change first, retry, and tell the customer honestly that it is not saved yet |
 | Phone numbers or addresses reach an AI provider | Addresses are read on our server. The AI gets `[ADDRESS]` and `[PHONE]` |
 | A promise of a discount (it cost a brand money last year) | The AI never writes to the customer, only fixed sentences do. The desk is blocked from it too |
+| We keep a slot and the TMS refuses it later | The customer heard "kept, not booked yet". We say sorry, and the desk gets the chat |
 | A customer who said STOP is messaged again | The number is blocked on our side first, then in the TMS |
 | The AI misreads a message | Nothing is written without a "yes" to a full read-back |
 
@@ -75,4 +78,5 @@ Polling and webhook, a web chat in four languages, new slot, corrected address w
 2. What hours do morning, afternoon and evening mean for the courier? We assumed that a slot today closes at 10 AM, 2 PM and 6 PM.
 3. After an address fix, does the courier go out again by himself, or must we book the re-attempt too? Today we save the address and then offer a day.
 4. May we write before a delivery, and move one? We would need the list of planned deliveries. And how many fit into one slot? We used 20 per city as a placeholder.
-5. Does STOP cover one parcel or every parcel of that number? We took the safe reading: every parcel.
+5. May a parcel wait up to 7 days in the depot, or does the return start by itself?
+6. Does STOP cover one parcel or every parcel of that number? We took the safe reading: every parcel.

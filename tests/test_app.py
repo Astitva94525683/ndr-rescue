@@ -5,6 +5,7 @@ Every test plays against the fake TMS over real HTTP. No internet, no AI key nee
 import io
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -976,6 +977,45 @@ def test_no_is_not_said_twice_the_same_way():
     for words in (["who won the match?"] * 2, ["give me 10% discount"] * 2, ["blah xyz"] * 2):
         first, second = (ak(chat, w) for w in words)
         assert first != second
+
+
+@pytest.mark.parametrize("words, then", [
+    (["tomorrow evening", "whenever it's free"], "today, Monday 28 Dec, morning"), (["saturday", "whenever it's free"], "Saturday 2 Jan, morning"),
+    (["tomorrow evening", "any time is fine"], "Tuesday 29 Dec, evening"), (["cancel it", "any time"], "first free slot"),
+    (["tomorrow evening", "not tomorrow"], "Which day suits you"), (["tomorrow evening", "22, MG Road, near SBI bank, 560001", "22, MG Road, near SBI bank, 560001"], "New address"),
+    (["tomorrow evening", "yes", "evening"], "is booked for Tuesday 29 Dec")])
+def test_more_words_while_we_wait_for_the_yes(words, then):
+    """All found by random customers (see the next test). Some of these crashed the chat."""
+    assert then in ak(pilot(), *words)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_random_customers_break_no_rule(monkeypatch, seed):
+    """Random words, a random clock and a TMS that fails. Whatever they write: no crash, no Sunday, no second booking, nothing after STOP, no slot over its limit."""
+    pick = random.Random(seed)
+    monkeypatch.setattr(app, "SLOT_LIMIT", 2)
+    monkeypatch.setattr(app, "TMS_WAIT_SECONDS", 0.02)
+    words = ["saturday evening", "sunday", "saturday or sunday", "friday morning", "tomorrow evening", "whenever it's free", "koi bhi din", "15 january", "next week", "after 5 days",
+             "yes", "yes", "haan", "ஆம்", "no", "evening", "ok thanks", "when will it come?", "cancel it", "blah", "monday nahi, tuesday", "not saturday", "शनिवार शाम", "any time",
+             "my address is wrong", "22, MG Road, near SBI bank, 560001", "give me a discount", "can I pay online"]
+    chats, stopped, today = [], {}, SUNDAY
+    set_today(monkeypatch, today)
+    said = lambda chat: app.row("SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND sender!='customer'", chat)["n"]
+    for step in range(120):
+        tms.fail_rate = 0 if len(chats) < 8 else pick.choice([0, 0, 0.3, 1])
+        if len(chats) < 8:
+            chats.append(pilot(f"R{len(chats)}", phone=f"987652000{len(chats)}", reason=pick.choice(list(app.REASON)), lang=pick.choice(["en", "hi", "ta"])))
+        chat = pick.choice(chats)
+        app.customer_says(chat, "STOP" if pick.random() < 0.02 else pick.choice(words))
+        if app.has_opted_out(app.load_chat(chat)[1]):
+            assert stopped.setdefault(chat, said(chat)) == said(chat)
+        if step % 12 == 11:
+            today += timedelta(hours=pick.choice([3, 8, 14]))
+            set_today(monkeypatch, today)
+            app.retry_writes(), app.book_kept_slots(), app.send_reminders()
+        assert all(p["n"] <= 2 for p in app.rows(f"SELECT COUNT(*) n FROM ({app.PLACES}) GROUP BY day, slot"))
+    booked = [w for w in tms.writes if w["action"] == "reattempt"]
+    assert len({w["awb"] for w in booked}) == len(booked) and all(app.date.fromisoformat(w["date"]).weekday() != 6 for w in booked)
 
 
 def test_an_old_database_keeps_its_chats(monkeypatch, tmp_path):

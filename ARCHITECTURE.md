@@ -8,7 +8,7 @@ One Python process and one SQLite file. Everything is in `app.py`, in fourteen n
 flowchart LR
     TMS[(Dellivery TMS)]
     subgraph app.py
-        W[Worker: poll, retry, remind]
+        W[Worker: poll, retry, remind, book kept slots]
         H[Webhook]
         C[Agent turn]
         P[Address taken out, privacy mask]
@@ -42,9 +42,33 @@ flowchart LR
 3. **Rules** look for known phrases: days, slots, yes, no, cancel, UPI and so on. If no unknown word is left, the message is understood and no AI is called.
 4. **AI** reads the rest, through OpenRouter. It gets the masked text and must fill in a small form (language, wishes, day, slot, question). Its answer is checked field by field.
    A **question** ("where is it from?", "what is today's date?") is answered from our data and changes nothing. What the TMS doesn't tell us, we say that we don't know. Then the open question comes again.
-5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back.
+5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back. `settle_slot()` checks the day against the calendar and the limit of places, and offers the closest free slot if the wish is not possible.
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.
+
+## A day that the TMS doesn't take yet (section 9b)
+
+The TMS takes a re-attempt for today up to 3 days ahead. A customer who is away until Friday wants Saturday. A refusal loses the parcel, and a booking is not possible. So we keep the slot ourselves.
+
+```mermaid
+flowchart LR
+    W[Wish: Saturday evening] --> R{Free, and within 7 days?}
+    R -->|no| C[Offer the closest free slot]
+    R -->|yes| Y[Read back, wait for a yes] --> K[(kept_slots)]
+    K -->|3 days before, from 9 AM| B[write_back, same key rules] --> T[Customer: now it is booked]
+    B -->|TMS down| A[Try again, after a day the desk gets it too]
+    B -->|TMS says no| S[Say sorry, a person takes over]
+    K -->|STOP or return| X[Released]
+```
+
+- **Honest words.** The customer hears "kept, not booked yet" and the date when it gets booked. The console shows "Slot kept" and doesn't count it as rescued.
+- **It can't book twice.** The worker uses the same `write_back()` as every other change. A slot stays in the table until its write is saved, so a crash in between only repeats the same key.
+- **It counts.** `places_taken()` adds up first deliveries, booked re-attempts and kept slots per city, day and slot. The last place is given under a lock, so two customers can't both get it.
+- **Changing it is free** until it is in the TMS: a new day, a "yes", and the old slot is released.
+- **When somebody else is busy, it waits:** a customer who is choosing another time right now, or a person of the desk who has the chat.
+- **The same "no" is never sent twice.** The second time the agent lists the free days, the third time a person gets the chat.
+- **AccioJob's automated chats** all want the same few days in the same cities, and the sandbox takes them all. So inside the 3 days our own limit doesn't count for chats from `/api/eval`. Otherwise the 21st of them would be turned away from a day that the TMS accepts.
+- **A first delivery** (section 11) isn't in the TMS at all. There a later day simply changes our plan, and the agent asks once more the day before.
 
 ## Before the delivery (section 11, sample data)
 
@@ -119,6 +143,7 @@ sequenceDiagram
 | `messages` | one chat bubble | from the customer, the agent, the desk or the call |
 | `events` | one line of a parcel's timeline | failed, contacted, replied, booked, handed over |
 | `writes` | one change for the TMS | the safety net: waiting, sending, done or refused |
+| `kept_slots` | one slot that we keep until the TMS takes it | day, slot, and what became of it: kept, booked, late, released or missed |
 | `opt_outs` | one person who said STOP | a hash of company and number, checked before every message. Parcels from `/v1/sandbox/ndr` all carry one number, so there it counts for the parcel (FIX-11) |
 | `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
 | `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue. Also each voice request of a call |
@@ -141,7 +166,9 @@ sequenceDiagram
 | TMS says "too many requests" | wait as long as its Retry-After header says. We also stay below the limit ourselves (28 a minute). Waiting for our turn doesn't count towards the 40 seconds (FIX-12) |
 | AI is down, over its limit or out of credit | the spare model, then the rules alone. The chat goes on |
 | Webhook event lost | the poll brings it, every 5 minutes |
-| Server restarts | chats, drafts and waiting writes are in SQLite, nothing lives only in memory |
+| Server restarts | chats, drafts, kept slots and waiting writes are in SQLite, nothing lives only in memory |
+| Server was off for days, and a kept slot has passed | the customer gets an apology, the desk gets the chat |
+| A new version is broken | it is tried next to the running one first. If it fails, the old one goes on (`deploy/server.sh`) |
 
 ## Trade-offs
 
@@ -152,6 +179,8 @@ sequenceDiagram
 | Address read by patterns, not AI | no address in an AI log, as legal asked | odd addresses are split less well, so we read them back |
 | OpenRouter between us and the model | one key for many models, a spare model is one word in the settings, each answer reports its price | one more company sees the masked text. We ask for providers that don't keep it (`data_collection: deny`) |
 | SQLite in one process | no database server, easy to run and to explain | one server only. For a full rollout, move to Postgres |
+| Keep a later slot ourselves | the customer gets the day they asked for, instead of a refusal | a promise that the courier hasn't confirmed. The words say so, and a person steps in if it fails |
+| The server fetches new versions from GitHub | a push is enough, and no key for GitHub lies on the server | whoever can push to `main` changes the live app. It runs without administrator rights, and `server.sh` itself is never updated this way |
 | Polling and webhook together | no NDR is missed | 40 calls per full poll, spread over two minutes so that chats have room |
 | Streamlit for the screens | one language in the whole project | less control over the look than a JavaScript front end. Chat bubbles, timeline and bars are our own small HTML, and every customer word in it goes through `safe()` |
 | The TMS key sits in the database | test keys and the live key work the same way | the database file must be protected like a password |
@@ -160,7 +189,7 @@ sequenceDiagram
 
 - **Real planned deliveries.** Section 11 needs a list of tomorrow's deliveries and a way to move one, both from the TMS team.
 - **Delivery score.** A score per customer from past deliveries. With a good score the driver goes even without an answer, with a bad one the slot is moved. The pilot data has no history per customer, so it can't be built honestly yet. It must not punish somebody for a courier's mistake.
-- **Nearby stops.** A silent customer is still visited if a confirmed stop is 500 m to 1 km away. This needs the drivers' routes and the position of each address.
+- **Nearby stops.** A silent customer with a middling score is still visited, if a stop within 500 m to 1 km has confirmed or has a good score. This needs the drivers' routes and the position of each address.
 
 ## With more time
 
