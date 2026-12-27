@@ -88,6 +88,10 @@ The TMS takes a booking for today up to 3 days ahead, and never for a Sunday. Th
 | "whenever it's free" | offers the first free slot |
 | a full slot, or a Sunday | says why, and offers the closest free slot |
 | a day that is too far away | offers the last possible day, then a person of the desk |
+| "no" to a day | doesn't offer that day again. Who names it later still gets it |
+| "Monday is fine, but another time" | keeps the day and offers its other times |
+
+**Why 7 days?** The client brief allows 3 days ahead. We hold a later slot for up to 7 days, so a customer who is away isn't lost, and book it once it's within the 3 days. We don't make it unlimited, because a parcel could then be postponed again and again and never be delivered. The 7 days count from the customer's first later slot, so moving it doesn't add more time.
 
 On the morning when the TMS opens the day, the worker books the kept slot, once, and tells the customer. If the TMS is down it tries again, and after a day the desk gets it too. After a STOP the slot is released, because the TMS takes no booking for that parcel any more. In the console a kept slot is **not** counted as rescued.
 
@@ -106,7 +110,7 @@ The console shows these parcels in their own tab. They are never counted in the 
 **The call.** When both messages stay without an answer, the customer page shows **Answer the call**. A page opens that rings, speaks English, Hindi or Tamil, and listens. "Not today, Wednesday evening" is read back, and booked after a yes. If that slot is full, it offers the closest free one. Use it on `localhost` or HTTPS and allow the microphone. Typing always works.
 
 - **It follows the customer's language.** Who starts in English and goes on in Hindi gets Hindi back, in words and voice. Short words that fit several languages ("ok", "Monday evening") don't switch it.
-- **It answers questions about the order** (brand, item, amount, delivery day, last attempt) from the TMS data, then asks its own question again. For what the TMS doesn't tell us, such as the order date or the website, it says so and names the brand. The chat does the same.
+- **It answers questions about the order** (brand, item, amount, delivery day, last attempt) from the TMS data, then asks its own question again. It also tells the address (the full one only in the chat), the name, the last two digits of the phone number, the free days and how often we tried, says its question again, and changes the language when somebody asks for it. For what we don't know, such as the order date, the exact hour or whether a neighbour may take the parcel, it says so. The chat does the same.
 
 | | With `OPENROUTER_API_KEY` | Without |
 |---|---|---|
@@ -119,7 +123,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 410 tests, no internet needed
+pytest -q                                                       # 457 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -162,7 +166,7 @@ git clone https://github.com/Astitva94525683/ndr-rescue && bash ndr-rescue/deplo
 - A booked re-attempt counts as "rescued". Whether the parcel was then delivered is not in the TMS docs, so it is not measured.
 - The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees. For the voice OpenRouter reports no price with the answer, so the app estimates it from the length.
 - An address without commas or numbers can be split wrongly. That is why the agent reads it back before saving.
-- **The customer's voice leaves our server**, because a service has to turn it into text: with a key it goes through OpenRouter to a provider that doesn't collect it (`data_collection: deny`), without a key to the browser maker (Chrome to Google, Edge to Microsoft). A text can be masked, a voice can't. So the call never says a name or an address, asks people not to say theirs, and an address change goes to the chat. We can't stop a customer from saying one aloud.
+- **The customer's voice leaves our server**, because a service has to turn it into text: with a key it goes through OpenRouter to a provider that doesn't collect it (`data_collection: deny`), without a key to the browser maker (Chrome to Google, Edge to Microsoft). A text can be masked, a voice can't. So the call never says a name or a full address (only the city), asks people not to say theirs, and an address change goes to the chat. We can't stop a customer from saying one aloud.
 - On the live link the call speaks English, Hindi and Tamil. The listening was tried there with recordings, not measured with real callers. In the first test it once wrote down an answer that nobody had given, so it now gets stricter instructions (`FIX-15`). In the second test it wrote down the right words in all three languages. Nothing changes without a "yes", and a doubt ("not sure", "maybe", "pata nahi") is never a yes (`FIX-16`).
 - A kept slot is a promise from us, not from the courier. If the TMS refuses it later, we say sorry and the desk takes over. Whether a parcel may wait up to 7 days in the depot is a question for Dellivery.
 - "Next week" means its Monday until the customer names another day.
@@ -192,6 +196,8 @@ The first two are ideas by Astitva for the part before the delivery. Both decide
 | Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
 | Later days | tested and asked for by Astitva, code by Claude | on the live link Astitva asked for "Saturday or Sunday" and got the same refusal twice. Astitva set the rule: check the day against the limit, agree if there is room, else offer the closest slot. Claude found the way to do it although the TMS takes only 3 days: keep the slot and book it later (`FIX-14`) |
 | "Not sure" is no yes | found by Astitva, fixed by Claude | on a call on the live link "not sure" confirmed the delivery, because the rules saw "sure". Now a separate check takes the yes away from a doubt or a "not", in the chat and in the call, also when the AI said yes (`FIX-16`). All replies in the 300 sample chats stayed the same |
+| A refused day, and "What is the address?" | found by Astitva, fixed by Claude | on a call on the live link Astitva said no to Monday, and Monday was offered again (`FIX-17`). "What is the address?" got "I don't have that detail", although we have it (`FIX-18`). Claude then asked about 40 customer questions in nine situations and four languages, and fixed what sounded wrong |
+| 7 days, not more | rule by Astitva, code by Claude | Astitva wanted the reason for the 7 days in this README. Checking it, Claude found that a kept slot could be moved again and again, so now the 7 days count from the first one (`FIX-19`) |
 | One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console |
 | One login, all customers | decided by Astitva, code by Claude | Claude first made 15 made-up customers. Astitva wanted every original customer of the pilot list, behind one demo login, and no second password for the console. Google sign-in was discussed and left for later, because without a list of people anybody could log in |
 | Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |

@@ -421,7 +421,13 @@ def any_of(words):
     "जीता" (won). Hindi now gets its own word edges. Tamil adds endings to a word
     (நாளை, நாளைக்கு), so there only the start must be an edge.
     """
-    phrases = re.findall(r"(?:\((?:[^()]|\([^()]*\))*\)[?]?|[^|(])+", words)    # split at | but not inside ( )
+    phrases, depth = [""], 0
+    for part in re.findall(r"\\.|.", words):           # split at | but not inside ( )
+        depth += (part == "(") - (part == ")")
+        if part == "|" and not depth:
+            phrases.append("")
+        else:
+            phrases[-1] += part
     latin = [w for w in phrases if w.isascii()]
     hindi = [w for w in phrases if re.search(r"[\u0900-\u097F]", w)]
     tamil = [w for w in phrases if re.search(r"[\u0B80-\u0BFF]", w)]
@@ -453,7 +459,7 @@ DAY_WORDS = [
     *[(f"in_{n}_days", any_of(rf"(?:in |after )?{n} days(?: later| from now)?|{n} din (?:ke )?baad|{n} दिन (?:के )?बाद|{n} நாட்கள் கழித்து|{n} naal kazhichu")) for n in range(4, 15)],
     ("later", any_of(r"next month|\d\d days(?: later)?|(?:after|in) (?:2|two|3|three) weeks|do hafte (?:ke )?baad|agle mahine|अगले महीने|दो (?:हफ्ते|हफ़्ते) (?:के )?बाद|அடுத்த மாதம்|adutha maa?dham")),
     # "whenever it's free": no day of their own, so we take the first free slot
-    ("any", any_of(r"any ?day|whenever (?:it'?s |it is |you(?:'?re| are) |you have )?(?:a )?(?:free|possible|available|convenient)(?: slot)?|as soon as possible|asap|earliest(?: possible)?|first (?:free|available)(?: slot| day)?|"
+    ("any", any_of(r"any ?day|whenever (?:it'?s |it is |you(?:'?re| are) |you have )?(?:a )?(?:free|possible|available|convenient)(?: slot)?|as soon as possible|asap|(?:earliest|soonest)(?: possible)?(?: (?:day|date|slot|time))?|sabse (?:pehle|jaldi)|सबसे (?:पहले|जल्दी)|first (?:free|available)(?: slot| day)?|"
                    r"(?:koi|kisi) bhi din|jab bhi (?:slot )?(?:free|khaa?li|possible|available|ho sake)(?: ho)?|jaldi se jaldi|jitni jaldi(?: ho sake)?|"
                    r"(?:कोई|किसी) भी दिन|जब भी (?:हो सके|खाली हो|फ्री हो)|जल्दी से जल्दी|जितनी जल्दी(?: हो सके)?|எந்த நாளும்|எந்த நாளிலும்|எந்த நாளா\w*|சீக்கிரமாக|entha naal(?:um|aa?lum|ilum)|seekk?iramaa?")),
 ]
@@ -510,6 +516,16 @@ NOT_YES = any_of(
     r"(?:confirm|book|final|ok) (?:mat|na) (?:kar\w*|kijiye)|(?:कन्फर्म|कंफर्म|कन्फ़र्म|बुक|फाइनल|ओके) (?:मत|न) (?:करो|करना|करें|कीजिए|कर)|சரி(?:யாக |யா | )?(?:யில்ல|இல்ல|கிடையா)")
 NOT_COME = any_of(r"(?:do ?n'?t|do not|never|mat) (?:come|deliver|bring|send|aa?na|aao|aaiye|laa?na|bhejna|bhejo)(?! (?:late|before|after|without|with|alone|any|today|it back|jaldi|der))|(?:aa?na|bhejna|laa?na|bhejo) mat|"
                   r"मत (?:आना|आओ|आइए|भेजना|भेजो|लाना)|(?:आना|भेजना|लाना) मत|வராதீ|வராதே|வர வேண்டாம்|varaa?dh?ee?nga|vara vendaa?m")
+# FIX-17: "Monday is fine, but another time" and "the time is wrong" are about the time only, "another day" is about the day only
+OTHER_TIME = re.compile(any_of(
+    r"(?:some )?(?:other|another|different|earlier|later|better) (?:time|slot|timing)s?|(?:change|shift|move) (?:the |my )?(?:time|slot|timing)|(?:time|slot|timing|samay) (?:change|badal|badlo|badalna)\w*|"
+    r"(?:doosr[aei]|dusr[aei]|koi aur|kisi aur|aur kisi|alag) (?:time|samay|slot)|(?:दूसरे|दूसरा|कोई और|किसी और|अलग) (?:समय|टाइम|वक्त)|(?:समय|टाइम) (?:बदल|चेंज)[\u0900-\u097F]*|"
+    r"(?:வேறு|வேற) (?:நேரம்|டைம்)|நேரத்தை மாற்ற[\u0B80-\u0BFF]*|vera (?:neram|time)").pattern
+    + r"|^\W*(?:(?:no|only|just|the|sirf|bas|सिर्फ|बस)\W+)*(?:time|timing|slot|samay|समय|टाइम|நேரம்)(?: (?:is |hai )?(?:wrong|galat|not (?:good|right|ok|okay|possible)|गलत|தவறு))?(?: hai| है)?\W*$", re.I)
+OTHER_DAY = re.compile(any_of(r"(?:some |any )?(?:other|another|different) (?:day|date)|(?:doosr[aei]|dusr[aei]|koi aur|kisi aur|aur kisi) din|(?:दूसरे|दूसरा|कोई और|किसी और) दिन|(?:வேறு|வேற) (?:நாள்|தேதி)|vera naal").pattern
+                       + r"|^\W*(?:(?:no|only|just|the|sirf|bas|सिर्फ|बस)\W+)*(?:day|date|din|दिन|तारीख|நாள்|தேதி)(?: (?:is |hai )?(?:wrong|galat|not (?:good|right|ok|okay|possible)|गलत|தவறு))?(?: hai| है)?\W*$", re.I)
+EARLIEST = any_of(r"earliest|soonest|sabse (?:pehle|jaldi)|सबसे (?:पहले|जल्दी)|சீக்கிரம்")          # "What is the earliest day?" is a wish, no question about the calendar
+SAME_DAY = any_of(r"(?:the )?same (?:day|date)|(?:on )?that (?:very )?day|usi din|wahi din|us din|उसी दिन|वही दिन|उस दिन|(?:அதே|அந்த) (?:நாள்|நாளில்)|adhe naal")
 MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
 MONTH_DATE = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({MONTHS})[a-z]*\b|\b({MONTHS})[a-z]*\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 DAY_NUMBER = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th|\s*(?:tarikh|taarikh|तारीख|தேதி))(?=\W|$)", re.I)
@@ -553,7 +569,7 @@ QUESTIONS = {
     "who": any_of(r"who (?:is this|are you|r u)|are you (?:a |an )?(?:bot|robot|human|ai|real|machine)|is this (?:a )?(?:scam|fraud|spam|real|bot)|kaun (?:ho|hai|bol raha)|kau?n ho aap|कौन (?:हो|हैं|है|बोल)|நீங்கள் யார்|யார் நீங்கள்|neenga yaaru|yaaru"),
     "amount": any_of(r"how much|what(?:'s| is) the (?:amount|price|cost|total)|kitn[aei](?: paise| paisa| hai| dena hai| rupaye)?|कितन[ाेी](?: पैसे| रुपये| है| देना है)?|எவ்வளவு|evvala?vu|evlo"),
     "item": any_of(r"what (?:did i order|is (?:this|the|my) (?:order|parcel|product|item|package)|order|parcel|product|item)|which (?:order|product|item|parcel)|what(?:'s| is) (?:in )?(?:it|inside)|kau?n ?s[aei] (?:order|parcel|product|saman)|kya order|कौन सा (?:ऑर्डर|पार्सल|सामान)|क्या (?:ऑर्डर|सामान) |என்ன (?:ஆர்டர்|பொருள்|பார்சல்)|enna order"),
-    "other": any_of(r"cricket|match|score|weather|movies?|songs?|jokes?|news|recipe|recommend\w*|election|who won|(?:accha|achha|good|best) (?:phone|mobile)(?: batao)?|मैच|क्रिकेट|स्कोर|मौसम|फ़िल्म|फिल्म|गाना|"
+    "other": any_of(r"what(?:'?s| is) the time(?: now)?|what time is it(?: now)?|(?:abhi )?(?:time|kitne baje) (?:kya )?hua(?: hai)?|cricket|match|score|weather|movies?|songs?|jokes?|news|recipe|recommend\w*|election|who won|(?:accha|achha|good|best) (?:phone|mobile)(?: batao)?|मैच|क्रिकेट|स्कोर|मौसम|फ़िल्म|फिल्म|गाना|"
                     r"மேட்ச்|கிரிக்கெட்|ஸ்கோர்|வானிலை|படம்|joke sollu"),
     "status": any_of(r"where(?:'s| is) (?:my|the|it)(?: order| parcel| package| delivery)?|(?:order |delivery )?status|track(?:ing)?|kahaa?n (?:hai|tak)|kidhar hai|कहाँ (?:है|तक)|कहां (?:है|तक)|எங்கே(?: இருக்கிறது)?|enga irukku"),
 }
@@ -562,11 +578,45 @@ QUESTIONS = {
 # Each entry: English | Hindi in English letters | Hindi | Tamil.
 _ORDER = r"(?:my |the |this )?(?:order|parcel|product)"
 _BOUGHT = r"(?:order\w*|plac\w*|buy|bought)"
+# FIX-18: "What is the address?" on a call was read as "my address is wrong", or got "I don't have that detail", although we have it.
+# address, phone, name, tries, days: from our data. clock, handover: we don't know, and say so. repeat, language: about the talk itself.
 ORDER_QUESTIONS = {
+    "address": any_of(r"(?:what|which)(?:'?s| is| was)? (?:the |my |your |this )?(?:delivery |shipping |full |exact |complete |registered |current )*(?:address|addr|location)(?! (?:should|do i|to send|you need|you want))(?: (?:do |did )?you (?:have|got))?(?: (?:is )?(?:on file|written|given|there|now))?|"
+                      r"(?:what|which) (?:address|addr|location|place|area)(?: \w+){0,6}|(?:to |at |on )?(?:which|what) (?:address|location|place|area)(?: \w+){0,5}|"
+                      r"where (?:will|are|is|do|does|would)(?: \w+){0,4} (?:deliver\w*|bring\w*|coming to|come to|drop\w*|sent to|going to)(?: (?:it|this|my parcel|the parcel|to))?|"
+                      r"(?:tell|give|read|say|repeat|share|show|confirm|know)(?: me| us)? (?:the |my )?(?:delivery |full )?address(?: (?:you have|again|once|please))*|address (?:please|\?)|do you (?:have|know) my (?:address|location)|"
+                      r"(?:kaun ?s[aei]|kons[aei]|kis|kya) (?:address|addr|pat[ae]|jagah)(?: (?:pe|par|ko|hai|h|likha|diya|deliver\w*|aa\w*|la\w*|ho\w*|raha|rahe))*|(?:address|addr|pata) (?:kya|kaun ?s[ae]|kons[ae])(?: (?:hai|h|likha|diya))*|(?:address|addr|pata) (?:bata\w*|bolo|boliye)|"
+                      r"kaha+n? (?:deliver\w*|laa?\w* (?:rahe|raha|wale)|aa (?:rahe|raha)|bhej (?:rahe|raha))(?: \w+){0,3}|"
+                      r"(?:कौन सा|कौनसा|कौन से|किस|क्या) (?:पता|पते|एड्रेस|जगह)[\u0900-\u097F ]*|(?:पता|एड्रेस) (?:क्या|कौन सा|कौनसा|बता[\u0900-\u097F]*|बोल[\u0900-\u097F]*)[\u0900-\u097F ]*|(?:कहाँ|कहां) (?:डिलीवर|डिलिवर|ला रहे|आ रहे|भेज रहे)[\u0900-\u097F ]*|"
+                      r"(?:என்ன|எந்த) (?:முகவரி|அட்ரஸ்|அட்ரெஸ்|இடத்[\u0B80-\u0BFF]*)[\u0B80-\u0BFF ]*|(?:முகவரி|அட்ரஸ்|அட்ரெஸ்) (?:என்ன|சொல்ல?ு[\u0B80-\u0BFF]*)|(?:எங்கே|எங்க) (?:டெலிவரி|கொண்டு)[\u0B80-\u0BFF ]*|(?:enna|endha|entha) (?:address|mugavari)|(?:address|mugavari) (?:enna|sollunga)"),
+    "phone": any_of(r"(?:what|which)(?:'?s| is)? (?:the |my )?(?:phone |mobile |contact |registered )*number(?: (?:do |did )?you (?:have|got|call\w*))?(?: (?:is )?(?:on file|registered|given|there))?|(?:how|where) (?:did|do|have) you (?:get|got|have) my (?:phone |mobile |contact )?(?:number|details|info\w*)|"
+                    r"(?:kaun ?s[ae]|kons[ae]|kya) (?:phone |mobile )?number(?: (?:hai|h|likha|diya|registered))*|(?:phone |mobile )number (?:kya|kaun ?s[ae])(?: hai)?|(?:mera |mere )number kaha+n? se(?: \w+){0,2}|"
+                    r"(?:कौन सा|कौनसा|क्या) (?:फ़ोन |फोन |मोबाइल )?नंबर[\u0900-\u097F ]*|(?:फ़ोन|फोन|मोबाइल) नंबर (?:क्या|कौन सा)(?: है)?|मेरा नंबर (?:कहाँ|कहां) से[\u0900-\u097F ]*|(?:என்ன|எந்த) (?:போன் |மொபைல் )?(?:நம்பர்|எண்)[\u0B80-\u0BFF ]*|(?:போன் |மொபைல் )(?:நம்பர்|எண்) என்ன"),
+    "name": any_of(r"(?:what|which|whose)(?:'?s| is)? (?:the |my )?(?:customer |receiver'?s? )?name(?: (?:is )?(?:on (?:it|the (?:parcel|order))|written|do you have|you have|there|given))*|(?:in |on )?whose name(?: \w+){0,4}|who is (?:it|this|the (?:parcel|order)) for|"
+                   r"(?:kis ?ke|kiske|kis) naam (?:pe|par|se|ka)(?: \w+){0,3}|naam kya (?:hai|likha)(?: hai)?|(?:किसके|किस) नाम[\u0900-\u097F ]*|नाम क्या[\u0900-\u097F ]*|(?:யார்|யாரோட|யாருடைய) (?:பெயர|பேர)[\u0B80-\u0BFF ]*|(?:பெயர்|பேர்) என்ன"),
+    "tries": any_of(r"how many (?:times|attempts|tries)(?: \w+){0,6}|(?:kitni|kitne) ba+r(?: \w+){0,4}|कितनी बार[\u0900-\u097F ]*|எத்தனை (?:முறை|தடவை)[\u0B80-\u0BFF ]*|ethana? (?:murai|thadava)"),
+    "clock": any_of(r"(?:at )?(?:what|which) (?:exact )?(?:time|hour)(?: (?:exactly|in the \w+))|(?:the |an )?exact (?:time|timing|hour)|exactly (?:when|what time)|(?:between )?what (?:hours|timings?)|(?:what|which) time (?:is|does|do you mean by|means?) (?:the )?(?:morning|afternoon|evening)(?: \w+){0,2}|how (?:late|early)(?: \w+){0,4}|"
+                    r"(?:exact|pakka|sahi) (?:time|samay)(?: (?:kya|bata\w*|hai))*|kitne baje(?: \w+){0,4}|(?:सही|एग्जैक्ट|ठीक) (?:समय|टाइम)[\u0900-\u097F ]*|कितने बजे[\u0900-\u097F ]*|(?:எத்தனை|எந்த) மணி[\u0B80-\u0BFF ]*|சரியான நேரம்[\u0B80-\u0BFF ]*|ethana? mani\w*"),
+    "handover": any_of(r"(?:can|could|may|will|is it ok(?:ay)? if)(?: \w+){0,3} (?:else|neighbou?rs?|wife|husband|mother|father|mom|mum|dad|brother|sister|son|daughter|guard|watchman|security|friend|roommate|flatmate|family|maid|office)(?: \w+){0,2} (?:take|receive|collect|accept|pick|get)s?(?: (?:it|this|the parcel|up))*|"
+                       r"(?:leave|give|hand|drop) (?:it|the parcel)(?: \w+){0,2} (?:with|to|at)(?: \w+){0,2} (?:neighbou?rs?|guard|watchman|security|gate|reception|office|wife|husband|mother|father|brother|sister|family|someone\w*)|"
+                       r"(?:koi aur|padosi|pados\w*|guard|watchman|bhai|behe?n|mummy|papa|biwi|wife|husband|pati|patni|beta|beti|maa|family|security)(?: \w+){0,3} (?:le sakt[aei]|le leg[ai]|le lenge|le lein|ko de d\w+)(?: \w+){0,2}|"
+                       r"(?:कोई और|पड़ोसी|गार्ड|वॉचमैन|भाई|बहन|मम्मी|पापा|पत्नी|पति|माँ|सिक्योरिटी)[\u0900-\u097F ]*(?:ले सकत[ाीे]|ले लेग[ाी]|ले लेंगे|को दे द[\u0900-\u097F]*)[\u0900-\u097F ]*|"
+                       r"(?:வேறு யாராவது|பக்கத்து வீட்டு[\u0B80-\u0BFF]*|பக்கத்து வீட்ல|வாட்ச்மேன்|செக்யூரிட்டி|அம்மா|அப்பா|மனைவி|கணவர்)[\u0B80-\u0BFF ]*(?:வாங்க|கொடு|குடு)[\u0B80-\u0BFF ]*"),
+    "days": any_of(r"(?:which|what)(?: other| all)? (?:days?|dates?|slots?|options?|timings?)(?: (?:are|is|do|can|could|would))?(?: (?:you|i|we|there))?(?: (?:have|offer|choose|get|possible|available|free|open|there|deliver\w*|come))+|what are (?:my |the )?(?:options|choices)|(?:kaun ?s[aei]|kons[aei]) (?:din|date|slot)(?: \w+){0,3}|(?:which|what) (?:days|dates|slots)(?=\W*$)|"
+                   r"(?:कौन सा|कौनसा|कौन से|कौनसे) (?:दिन|स्लॉट)[\u0900-\u097F ]*|(?:எந்த|என்ன) (?:நாட்கள்|நாள்|நாளெல்லாம்)[\u0B80-\u0BFF ]*(?:முடியும்|கிடைக்கும்|இருக்கு|இருக்கிறது|காலி)[\u0B80-\u0BFF]*"),
+    "language": any_of(r"(?:can you |please |could you )?(?:speak|talk|say it|say that|reply|continue|write|tell me|explain)(?: \w+){0,2} in (?:english|hindi|tamil)(?: please)?|(?:do|can) you (?:speak|know|understand) (?:english|hindi|tamil)|^\W*(?:in )?(?:english|hindi|tamil)(?: (?:please|me|mein|la|le))?(?=\W*$)|"
+                       r"(?:english|hindi|tamil) (?:me|mein|main|la|le)(?: \w+){0,3}|(?:हिंदी|हिन्दी|अंग्रेज़ी|अंग्रेजी|इंग्लिश|तमिल) में[\u0900-\u097F ]*|(?:தமிழில்|தமிழ்ல|இந்தியில்|ஹிந்தியில்|ஆங்கிலத்தில்|இங்கிலீஷ்ல)[\u0B80-\u0BFF ]*"),
+    "repeat": any_of(r"(?:please |can you |could you |sorry |i did ?n'?t (?:hear|get|catch|understand)(?: \w+)? ?)*(?:repeat|say)(?: (?:it|that|this|the question|your question))* (?:again|once more|one more time|please|slowly)|(?:please |can you |could you )*repeat(?: (?:it|that|this|please|the question))*|come again|pardon(?: me)?|(?:i |we )?(?:did ?n'?t|can ?n'?t|could ?n'?t) (?:hear|get|catch)(?: (?:you|that|it))?|"
+                     r"^\W*(?:sorry|what|huh|hello|hallo|excuse me|kya|क्या|हैलो|हेलो|என்ன|ஹலோ|enna)(?: (?:hello|sorry|what))*(?=\W*$)|what did you (?:say|ask)|what (?:was|is) (?:the|your) question|"
+                     r"(?:phir se|fir se|dobara|ek baar aur|wapas|ek baar phir)(?: se)? (?:bol\w*|bata\w*|kah\w*|kaho|poochh?\w*)|kya (?:bola|kaha|bole)(?: aapne| tumne)?|(?:samajh|suna[iy]?) (?:nah?i+n?|nhi) (?:aaya|aayi|diya|aa raha)|(?:फिर से|दोबारा|एक बार और|एक बार फिर) (?:बोल|बता|कह|पूछ)[\u0900-\u097F]*|क्या (?:बोला|कहा|बोले)[\u0900-\u097F ]*|(?:सुनाई|सुनायी) (?:नहीं|नही)[\u0900-\u097F ]*|"
+                     r"(?:மறுபடியும்|மீண்டும்|திரும்ப|இன்னொரு முறை|இன்னொரு தடவை) (?:சொல்|கேள்)[\u0B80-\u0BFF]*|என்ன சொன்ன[\u0B80-\u0BFF]*|(?:கேட்கல|கேக்கல)[\u0B80-\u0BFF]*|(?:marupadiyum|thirumba|innoru thadava) sol\w*"),
     "who": any_of(r"where are you (?:calling|speaking|messaging|writing) from|(?:is this|am i talking to) (?:a |an )?(?:robot|recording|machine|human|person|real person)|"
                   r"ka?ha+n? se (?:bol|call|baat)\w*(?: kar)?(?: rah[eai]\w*)?(?: ho| hain| hai)?|(?:कहाँ|कहां) से (?:बोल|कॉल|बात)[\u0900-\u097F ]*|எங்கிருந்து (?:பேசு|கால்)[\u0B80-\u0BFF]*"),
     "awb": any_of(r"(?:tracking|consignment|docket) (?:number|no|id|code)|awb(?: number| no)?|ट्रैकिंग (?:नंबर|आईडी|नम्बर)|டிராக்கிங் (?:எண்|நம்பர்)[\u0B80-\u0BFF]*"),
-    "detail": any_of(r"when (?:did i|was|i)(?: \w+){0,3} " + _BOUGHT + r"|order (?:date|number|no|id)|date of " + _ORDER + r"|who (?:ordered|placed|bought)(?: \w+){0,2}|"
+    "contact": any_of(r"(?:what(?:'?s| is) |give me |send me |share )?(?:the |your |my )?(?:driver|courier|delivery (?:boy|man|guy|person|agent)|rider|customer care|helpline|support|office|company)(?:'?s)? (?:ka |ki )?(?:phone |mobile |contact )?(?:number|contact)|(?:what(?:'?s| is) |give me |send me |share )your (?:phone |mobile |contact )*number|"
+                      r"(?:aapka|apka|tumhara) (?:phone |mobile )?number|(?:ड्राइवर|कूरियर|डिलीवरी बॉय|आपका|कस्टमर केयर)(?: का)? (?:फ़ोन |फोन |मोबाइल )?नंबर|(?:டிரைவர்|கூரியர்|உங்கள்|உங்க|டெலிவரி பாய்) (?:போன் |மொபைல் )?(?:நம்பர்|எண்)[\u0B80-\u0BFF]*"),
+    "detail": any_of(r"(?:can|may|could) (?:i|we) (?:open|check|see|inspect|try)(?: (?:it|this|the parcel|the box|the product))*(?: (?:before|first|and then|when)(?: \w+){0,4})?|open (?:box|parcel) delivery|(?:return|exchange|replacement) policy|(?:khol|kholke|khol ke)(?: \w+){0,4} (?:sakt[aei]|dekh\w*)(?: \w+){0,2}|खोल(?:कर| कर| के)?[\u0900-\u097F ]*(?:देख|सकत)[\u0900-\u097F ]*|(?:திறந்து|பிரித்து) பா[\u0B80-\u0BFF ]*|"
+                     r"when (?:did i|was|i)(?: \w+){0,3} " + _BOUGHT + r"|order (?:date|number|no|id)|date of " + _ORDER + r"|who (?:ordered|placed|bought)(?: \w+){0,2}|"
                      r"(?:what|which) (?:is the )?(?:size|colou?r|model|variant|quantity)|(?:size|colou?r|model|quantity) (?:kya|kaun ?s[aei]|kons[aei])(?: hai)?|^(?:size|colou?r|model|quantity)(?=\W*$)|how many (?:items?|pieces?|products?)|(?:is it|is this) (?:original|genuine)|(?:original|genuine) hai|invoice|warranty|"
                      r"(?:seller|shop|store|warehouse|company|brand)(?:'?s)? (?:ka |ki )?(?:address|(?:phone |mobile )?number|phone|contact|pata)|"
                      r"kab (?:ka )?order(?: \w+){0,2}|order kab (?:kiya|hua|diya)(?: tha)?|kisne order(?: \w+){0,2}|order kisne(?: \w+){0,2}|"
@@ -590,10 +640,10 @@ ORDER_QUESTIONS = {
                    r"(?:parcel|packet|package|box|order|is|iss) ?me(?:in)? kya (?:hai|h|tha)|kya (?:mangaya|mangwaya|order kiya|saa?maa?n)(?: hai| tha)?|order kya (?:hai|tha|kiya)|(?:order|parcel) (?:ki|ke|kis) (?:details?|jaa?nkaa?ri|baa?re|cheez|chiz)(?: \w+){0,3}|kis (?:cheez|chiz) ka(?: \w+){0,2}|"
                    r"(?:पार्सल|पैकेट|ऑर्डर|इस) ?में क्या(?: है| था)?|क्या (?:मंगाया|मँगाया|मंगवाया|ऑर्डर किया)(?: था| है)?|(?:ऑर्डर|आर्डर|पार्सल) (?:क्या|की जानकारी|की डिटेल|डिटेल|के बारे में)[\u0900-\u097F ]*|किस (?:चीज़|चीज) का[\u0900-\u097F ]*|"
                    r"(?:பார்சலில்|பார்சல்ல|இதில்|இதுல|பாக்ஸில்) என்ன[\u0B80-\u0BFF ]*|என்ன ஆர்டர்[\u0B80-\u0BFF ]*|ஆர்டர் (?:விவரம்|என்ன|பற்றி)[\u0B80-\u0BFF ]*|(?:parcel|idhu|ithu) ?la enna(?: \w+)?|order pa(?:th|tr|tt)i(?: \w+)?"),
-    "amount": any_of(r"(?:is it|is this)(?: \w+)? (?:cod|cash on delivery|prepaid)(?: or (?:cod|cash on delivery|prepaid|cash))?|cod or prepaid|prepaid or cod|payment (?:mode|method|type)|(?:do i|will i) (?:have to|need to) pay(?: \w+){0,3}|total amount|"
+    "amount": any_of(r"how (?:do|can|should|must|will) (?:i|we) pay(?: (?:for it|for this|the driver|you))?|how to pay|(?:payment|pay|paisa|paise) kaise(?: \w+){0,3}|kaise (?:pay|payment|paise)(?: \w+){0,3}|(?:भुगतान|पेमेंट|पैसे|पैसा) कैसे[\u0900-\u097F ]*|(?:பணம்|காசு|பேமெண்ட்) எப்படி[\u0B80-\u0BFF ]*|எப்படி (?:பணம்|பே)[\u0B80-\u0BFF ]*|(?:is it|is this)(?: \w+)? (?:cod|cash on delivery|prepaid)(?: or (?:cod|cash on delivery|prepaid|cash))?|cod or prepaid|prepaid or cod|payment (?:mode|method|type)|(?:do i|will i) (?:have to|need to) pay(?: \w+){0,3}|total amount|"
                      r"kitne (?:ka|ki) (?:hai|h|tha)|(?:price|amount|total|bill) (?:kya|kitn[aei])(?: hai)?|कितने का(?: है)?|(?:कीमत|दाम) (?:क्या|कितनी|कितना)(?: है)?|पैसे देने हैं|விலை என்ன"),
 }
-FAQ = ("who", "amount", "item", "status", "brand", "awb", "detail", "attempt", "when")
+FAQ = ("who", "amount", "item", "status", "brand", "awb", "detail", "attempt", "when", "address", "phone", "name", "tries", "clock", "handover", "contact", "days", "language", "repeat")
 
 # Words that carry no decision. If only these are left, the rules have understood everything.
 FILLER = any_of(r"i|me|my|we|us|you|it|its|is|was|were|am|are|be|the|a|an|this|that|to|in|at|on|by|of|for|and|will|would|can|could|do|did|not|have|had|has|so|just|please|pls|plz|sorry|hi|hello|hey|"
@@ -601,7 +651,7 @@ FILLER = any_of(r"i|me|my|we|us|you|it|its|is|was|were|am|are|be|the|a|an|this|t
                 r"main|mai|mein|me|mera|mere|ko|ka|ke|ki|se|pe|par|hi|bhi|toh|to|hai|hain|hoon|hu|hun|tha|thi|the|kya|ab|bhaiya|bhai|ji|ghar|phone|band|switch(?:ed)? off|karta|karti|kar|sakta|sakti|kariye|sab|mujhe|aap|"
                 r"मैं|मैंने|मुझे|मेरा|यह|ये|को|का|के|की|में|से|पर|है|हैं|हूँ|हूं|था|थी|थे|क्या|कर|सकता|सकती|भुगतान|नकद|नहीं था|घर|फ़ोन|फोन|बंद|माफ़ कीजिए|माफ कीजिए|माफ़ कीजिये|अब|कृपया|भैया|और|तो|ही|भी|दो|"
                 r"நான்|எனக்கு|என்|இது|இதை|தான்|போன்|எடுக்கவில்லை|வீட்டில்|இனி|மன்னிக்கவும்|தயவுசெய்து|பணம் இல்லை|செலுத்தலாமா|செலுத்துகிறேன்|க்கு|ல்|naan|enakku|sir|anna|la|ku|kku")
-HINGLISH = any_of(r"hai|hain|nah?i+n?|nhi|kal|parso+n?|aaj|subah|shaa?m|dopahar|haa?n|chahiye|karo|kar|bhej|bhejo|mein|mera|mere|mujhe|maine|kya|ka|ki|ko|ke|pe|toh|tha|thi|ho|hoon|aap|tum|bhai|bhaiya|wapas|galat|sahi|theek|thik|ghar|paas|abhi|raha|rahe|gaya|aa|jao|do|le|se|mat|band|nahi|kaun|kab|kitna|wala|wali|yeh|ye|aur|phir|pehle|baad|baje")
+HINGLISH = any_of(r"kitn[ei]|ba+r|aaye|hai|hain|nah?i+n?|nhi|kal|parso+n?|aaj|subah|shaa?m|dopahar|haa?n|chahiye|karo|kar|bhej|bhejo|mein|mera|mere|mujhe|maine|kya|ka|ki|ko|ke|pe|toh|tha|thi|ho|hoon|aap|tum|bhai|bhaiya|wapas|galat|sahi|theek|thik|ghar|paas|abhi|raha|rahe|gaya|aa|jao|do|le|se|mat|band|nahi|kaun|kab|kitna|wala|wali|yeh|ye|aur|phir|pehle|baad|baje")
 TANGLISH = any_of(r"naa?lai|naa?lai(?:kku|ku)|inniku|venum|vendaa?m|vaa?nga|anuppunga|kaalai(?:la)?|maalai(?:la)?|aamaa?|illai?|sari|seri|enna|enga|naan|enakku|eppo|irukk\w*|pannunga|panna\w*|kudunga|veetu|veedu|pakkathula|romba|konjam|nandri|unga|neenga|la|ku")
 ENGLISH = any_of(r"the|is|was|it|i|my|you|please|yes|no|not|want|deliver|come|tomorrow|today|day|after|morning|evening|afternoon|correct|wrong|address|can|will|pay|send|me|this|never|ordered|order|cancel|return|call|near|sorry|what|how|when|where|who|thanks|okay|house|have|did|do|don|and|to|for|at|in|on")
 
@@ -630,8 +680,22 @@ CLEAR_WORDS = {
 }
 
 
+LANGUAGE_NAMES = {"en": any_of(r"english|अंग्रेज़ी|अंग्रेजी|इंग्लिश|ஆங்கில[\u0B80-\u0BFF]*|இங்கிலீஷ்[\u0B80-\u0BFF]*"), "hi": any_of(r"hindi|हिंदी|हिन्दी|இந்தி[\u0B80-\u0BFF]*|ஹிந்தி[\u0B80-\u0BFF]*"),
+                  "ta": any_of(r"tamil|तमिल|தமிழ்?[\u0B80-\u0BFF]*")}
+
+
+def language_wish(text, previous):
+    """ "Please speak in Hindi": the language that is named, or "" if this is no such wish."""
+    if not ORDER_QUESTIONS["language"].search(text):
+        return ""
+    wish = next((lang for lang, pattern in LANGUAGE_NAMES.items() if pattern.search(text)), "")
+    return "hinglish" if wish == "hi" and not re.search(r"[\u0900-\u097F]", text) and previous == "hinglish" else wish
+
+
 def language_of_call(text, now_in):
     """The language that a customer switches to in a call, or the one that we speak already."""
+    if language_wish(text, now_in):
+        return language_wish(text, now_in)
     hindi, tamil = re.search(r"[\u0900-\u097F]", text), re.search(r"[\u0B80-\u0BFF]", text)
     if hindi or tamil:
         return "hi" if hindi else "ta"
@@ -791,7 +855,8 @@ def date_question(text):
 
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
          "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
-         "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False, "unsure": False}
+         "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False, "unsure": False,
+         "other_time": False, "other_day": False, "same_day": False, "also": [], "hour": False}
 
 
 def read_rules(text):
@@ -800,7 +865,7 @@ def read_rules(text):
     seen, rest = dict(EMPTY), text.translate(DIGITS).lower()
     if re.fullmatch(r"\W*stop\W*(?:it|now|please|pls)?\W*", rest):       # Legal: STOP must always work
         return {**seen, "stop": True, "sure": True}
-    about = date_question(rest)
+    about = None if EARLIEST.search(rest) else date_question(rest)
     if about is not None:
         return {**seen, "question": "date", "about": about, "sure": True}
 
@@ -814,11 +879,15 @@ def read_rules(text):
     seen["stop"] = take(WORDS["stop"])
     rest = re.sub(r"good (?:morning|afternoon|evening)", " ", rest)
     seen["call_first"] = take(WORDS["call_first"])
-    about_order = next((name for name, pattern in ORDER_QUESTIONS.items() if take(pattern)), "")
+    asked = [name for name, pattern in ORDER_QUESTIONS.items() if take(pattern)]
+    asked = [name for name in asked if name != "repeat"] or asked            # "what exact time?" is no "what?"
+    about_order = asked[0] if asked else ""
     for name, pattern in QUESTIONS.items():
         if take(pattern):
             seen["question"] = name
+            asked.append(name)
     seen["question"] = about_order or seen["question"]
+    seen["also"] = [name for name in dict.fromkeys(asked) if name in FAQ and name != seen["question"]]      # "what is it, and how much?" gets both answers
     keep_it = re.search(r"(?:do ?n'?o?t|mat|na) cancel|cancel (?:mat|na|nahi|nahin|nhi)\b|cancel pannaa?dh?inga|कैंसिल (?:मत|न)|रद्द (?:मत|न)", rest)
     for name in ("promise", "received", "human", "not_ordered", "return", "prepaid", "address_ok", "address", "abusive"):
         seen[name] = take(WORDS[name])
@@ -842,7 +911,7 @@ def read_rules(text):
         for _, pattern in words:
             marked = pattern.sub(letter, marked)
     slots = in_order(SLOT_WORDS, rest)[0] + [slot_from_clock(int(m.group(1)), m.group(2)) for m in CLOCK.finditer(rest)]
-    seen["or_days"] = either_or(rest)
+    seen["or_days"], seen["hour"] = either_or(rest), bool(CLOCK.search(rest))
     day_words, rest = in_order(DAY_WORDS, rest)
     if "next_week" in day_words and set(day_words) & set(WEEKDAYS):      # "next week Friday" is one day, not two
         day_words = ["next_" + w if w in WEEKDAYS else w for w in day_words if w != "next_week"]
@@ -856,6 +925,9 @@ def read_rules(text):
     if two_times or not_days:
         slots = [s for s in slots if s not in not_slots]
     seen["not_days"] = sorted(not_days)
+    seen["other_time"], seen["other_day"], seen["same_day"] = bool(OTHER_TIME.search(text)), bool(OTHER_DAY.search(text)), bool(SAME_DAY.search(text))
+    if slots and set(slots) <= not_slots and not days:       # "not in the evening": the day may stay, the time may not
+        slots, seen["other_time"], seen["same_day"] = [], True, True
     seen["day"], seen["slot"] = (days or [""])[-1], (slots or [""])[-1]
     if several and not seen["not_ordered"] and not FINAL_NO.search(text.lower()):
         seen["return"] = False
@@ -983,7 +1055,11 @@ slot: morning (before 12), afternoon (12 to 4), evening (after 4), any, or none.
 asks: amount (how much to pay), item (what is in the parcel), status (where is it), who_are_you (person, bot or scam),
   discount_or_refund, already_received, other (off-topic or unrelated), or none.
   ordered_from = brand, shop or website of the order; tracking_number; when_will_it_come; last_attempt = why or when the last delivery failed;
-  order_detail = any other fact about the order (order date, order number, size, colour, who ordered, invoice, seller's address).
+  delivery_address = which address we have or where we will bring it (only a question: a wrong or new address is wants=address_change);
+  phone_number = which phone number we have or how we got it; customer_name = whose name is on the parcel; how_many_attempts;
+  exact_time = the exact hour, or what "evening" means; someone_else = may a neighbour, guard or relative take it; contact_number = the number of the driver or of us; which_days = which days or times are possible;
+  repeat = they did not hear or understand us, or greet us again ("hello?"); speak_language = they want another language.
+  order_detail = any other fact about the order (order date, order number, size, colour, who ordered, invoice, seller's address, may I open it first, return policy).
   date = they only ask which date or weekday a day is ("what is today's date?", "parso kaunsi date hai"). Then day is the day they ask about, not a wish.
 call_first: true if they want a call before the courier comes.
 abusive: true if the message insults us."""
@@ -998,7 +1074,8 @@ AI_FORM = {
         "day": {"type": "string"},
         "slot": {"type": "string", "enum": ["morning", "afternoon", "evening", "any", "none"]},
         "asks": {"type": "string", "enum": ["amount", "item", "status", "who_are_you", "date", "discount_or_refund", "already_received",
-                                          "ordered_from", "tracking_number", "when_will_it_come", "last_attempt", "order_detail", "other", "none"]},
+                                          "ordered_from", "tracking_number", "when_will_it_come", "last_attempt", "delivery_address", "phone_number", "customer_name", "how_many_attempts", "exact_time",
+                                          "someone_else", "contact_number", "which_days", "repeat", "speak_language", "order_detail", "other", "none"]},
         "call_first": {"type": "boolean"},
         "abusive": {"type": "boolean"},
     },
@@ -1065,7 +1142,11 @@ def form_to_seen(form, rules):
     wants = [w for w in form.get("wants") or [] if isinstance(w, str)]
     day = str(form.get("day") or "").strip().lower()
     asks = {"who_are_you": "who", "already_received": "received", "none": "", "ordered_from": "brand", "tracking_number": "awb",
-            "when_will_it_come": "when", "last_attempt": "attempt", "order_detail": "detail"}.get(form.get("asks"), form.get("asks") or "")
+            "when_will_it_come": "when", "last_attempt": "attempt", "order_detail": "detail", "delivery_address": "address", "phone_number": "phone",
+            "customer_name": "name", "how_many_attempts": "tries", "exact_time": "clock", "someone_else": "handover", "contact_number": "contact", "which_days": "days", "speak_language": "language"}.get(form.get("asks"), form.get("asks") or "")
+    known = [q for q in [rules["question"], *rules["also"]] if q in FAQ and q != "detail"]
+    if asks == "detail" and known:
+        asks = known[0]                                # the rules know better: "I don't have that" only if we really don't have it
     if asks == "date":
         return {**EMPTY, "question": "date", "about": [day] if to_date(day) else [], "stop": rules["stop"]}
     return {**EMPTY,
@@ -1079,7 +1160,8 @@ def form_to_seen(form, rules):
             "call_first": form.get("call_first") is True,
             "promise": asks == "discount_or_refund",
             "question": asks if asks in FAQ + ("received", "other") else "",
-            "not_days": rules["not_days"], "or_days": rules["or_days"], "thanks": rules["thanks"]}
+            "also": [q for q in known if q != asks] if asks in FAQ else [],              # two questions in one message
+            **{k: rules[k] for k in ("not_days", "or_days", "thanks", "other_time", "other_day", "same_day", "hour")}}
 
 
 def read_message(text, conv, ship):
@@ -1087,7 +1169,8 @@ def read_message(text, conv, ship):
     clean = text.translate(DIGITS).replace("’", "'").strip()[:1500]
     masked, address = split_address(clean, conv["draft"].get("asked", ""))
     seen = read_rules(masked)
-    language = detect_language(masked, conv["lang"])
+    wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
+    language = wish or detect_language(masked, conv["lang"])
     if conv["draft"].get("asked") == "visit" and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
     waits_for_yes = conv["draft"].get("asked") == "visit" or conv.get("stage") == "confirm"
@@ -1103,7 +1186,7 @@ def read_message(text, conv, ship):
         form = ask_ai(hide_known(masked, ship), conv["draft"].get("asked", ""), conv["id"])
         if form:
             seen = form_to_seen(form, seen)
-            if form.get("language") in ("en", "hi", "hinglish", "ta") and re.search(r"[a-z]", masked, re.I):
+            if form.get("language") in ("en", "hi", "hinglish", "ta") and re.search(r"[a-z]", masked, re.I) and not wish:
                 language = form["language"]
     if doubt or against:                                                 # whatever the rules or the AI said: this is no yes
         seen.update(yes=False, unsure=bool(doubt), delivery=seen["delivery"] and not waits_for_yes)
@@ -1456,6 +1539,44 @@ TEXT = {
 "faq_detail": {
     "en": "I don't have that detail. {brand} can tell you.", "hinglish": "Yeh jaankari mere paas nahi hai. {brand} aapko bata sakta hai.",
     "hi": "यह जानकारी मेरे पास नहीं है। {brand} आपको बता सकता है।", "ta": "அந்த விவரம் என்னிடம் இல்லை. {brand} உங்களுக்குச் சொல்ல முடியும்."},
+"faq_address": {
+    "en": "We have this address: {address}.", "hinglish": "Hamare paas yeh address hai: {address}.",
+    "hi": "हमारे पास यह पता है: {address}।", "ta": "எங்களிடம் உள்ள முகவரி: {address}."},
+"faq_address_call": {
+    "en": "It comes to your address in {city}. I don't say the full address in a call, you can read it in the chat.",
+    "hinglish": "Yeh {city} mein aapke address par aayega. Poora address main call par nahi bolta, aap use chat mein padh sakte hain.",
+    "hi": "यह {city} में आपके पते पर आएगा। पूरा पता मैं कॉल पर नहीं बोलता, आप उसे चैट में पढ़ सकते हैं।",
+    "ta": "இது {city}-இல் உள்ள உங்கள் முகவரிக்கு வரும். முழு முகவரியை அழைப்பில் சொல்ல மாட்டேன், சாட்டில் படிக்கலாம்."},
+"faq_phone": {
+    "en": "The phone number that came with your {brand} order ends in {last2}.", "hinglish": "Aapke {brand} order ke saath jo phone number aaya, uske aakhri do digit {last2} hain.",
+    "hi": "आपके {brand} ऑर्डर के साथ जो फ़ोन नंबर आया, उसके आखिरी दो अंक {last2} हैं।", "ta": "உங்கள் {brand} ஆர்டருடன் வந்த போன் எண்ணின் கடைசி இரண்டு இலக்கங்கள் {last2}."},
+"faq_name": {
+    "en": "The parcel is for {full_name}.", "hinglish": "Parcel {full_name} ke naam par hai.", "hi": "पार्सल {full_name} के नाम पर है।", "ta": "பார்சல் {full_name} பெயரில் உள்ளது."},
+"faq_name_call": {
+    "en": "I don't say names in a call, but you can read it in the chat.", "hinglish": "Naam main call par nahi bolta, aap use chat mein padh sakte hain.",
+    "hi": "नाम मैं कॉल पर नहीं बोलता, आप उसे चैट में पढ़ सकते हैं।", "ta": "அழைப்பில் பெயரைச் சொல்ல மாட்டேன், சாட்டில் படிக்கலாம்."},
+"faq_tries": {
+    "en": "Delivery attempts so far: {tries}.", "hinglish": "Ab tak delivery ki koshish: {tries} baar.", "hi": "अब तक डिलीवरी की कोशिश: {tries} बार।", "ta": "இதுவரை டெலிவரி முயற்சிகள்: {tries}."},
+"faq_tries_none": {
+    "en": "We have not come yet, this is the first delivery.", "hinglish": "Hum abhi tak aaye nahi hain, yeh pehli delivery hai.",
+    "hi": "हम अभी तक आए नहीं हैं, यह पहली डिलीवरी है।", "ta": "நாங்கள் இன்னும் வரவில்லை, இது முதல் டெலிவரி."},
+"faq_clock": {
+    "en": "I can plan morning, afternoon or evening. I don't know the exact hour.", "hinglish": "Main subah, dopahar ya shaam tay kar sakta hoon. Exact time mujhe nahi pata.",
+    "hi": "मैं सुबह, दोपहर या शाम तय कर सकता हूँ। सही घंटा मुझे नहीं पता।", "ta": "காலை, மதியம் அல்லது மாலை என்று திட்டமிட முடியும். சரியான மணி எனக்குத் தெரியாது."},
+"faq_handover": {
+    "en": "I don't know if our driver may give it to someone else. Reply \"agent\" and our team will tell you.",
+    "hinglish": "Driver kisi aur ko de sakta hai ya nahi, yeh mujhe nahi pata. \"agent\" likhein, hamari team bata degi.",
+    "hi": "ड्राइवर किसी और को दे सकता है या नहीं, यह मुझे नहीं पता। \"agent\" लिखें, हमारी टीम बता देगी।",
+    "ta": "டிரைவர் வேறு ஒருவரிடம் கொடுக்கலாமா என்று எனக்குத் தெரியாது. \"agent\" என்று அனுப்புங்கள், எங்கள் குழு சொல்லும்."},
+"faq_contact": {
+    "en": "I have no phone number that I can give you. Reply \"agent\" and a person of our team will write to you here.",
+    "hinglish": "Mere paas dene ke liye koi phone number nahi hai. \"agent\" likhein, hamari team ka koi vyakti yahin likhega.",
+    "hi": "मेरे पास देने के लिए कोई फ़ोन नंबर नहीं है। \"agent\" लिखें, हमारी टीम का कोई व्यक्ति यहीं लिखेगा।",
+    "ta": "கொடுக்க என்னிடம் போன் எண் இல்லை. \"agent\" என்று அனுப்புங்கள், எங்கள் குழுவில் ஒருவர் இங்கேயே எழுதுவார்."},
+"faq_days": {
+    "en": "These days have a free slot: {days}.", "hinglish": "In dinon mein slot khaali hai: {days}.", "hi": "इन दिनों में स्लॉट खाली है: {days}।", "ta": "இந்த நாட்களில் இடம் உள்ளது: {days}."},
+"call_noted": {
+    "en": "I have noted it: please call before coming.", "hinglish": "Maine note kar liya hai: aane se pehle call karein.", "hi": "मैंने नोट कर लिया है: आने से पहले कॉल करें।", "ta": "குறித்துக்கொண்டேன்: வருவதற்கு முன் அழைக்கவும்."},
 "faq_awb": {
     "en": "Your tracking number is {awb}.", "hinglish": "Aapka tracking number {awb} hai.", "hi": "आपका ट्रैकिंग नंबर {awb} है।", "ta": "உங்கள் டிராக்கிங் எண்: {awb}."},
 "faq_attempt": {
@@ -1521,7 +1642,7 @@ def t(key, lang, ship, **extra):
     draft_day = extra.pop("on", None)
     values = {"name": (ship["name"] or "").split(" ")[0], "brand": ship["brand"], "item": ship["item"],
               "amount": f"{ship['cod_amount'] or 0:g}", "line1": ship["line1"], "city": ship["city"], "pincode": ship["pincode"],
-              "awb": ship["awb"], "mode": PAY_MODE["COD" if ship["payment_mode"] == "COD" else "PREPAID"][lang], "n": KEEP_DAYS}
+              "awb": ship["awb"], "full_name": ship["name"], "last2": str(ship["phone"] or "")[-2:], "tries": ship["attempt_no"], "mode": PAY_MODE["COD" if ship["payment_mode"] == "COD" else "PREPAID"][lang], "n": (last_day(ship) - now().date()).days}
     for name in ("days", "all_days"):
         if "{" + name + "}" in TEXT[key][lang]:
             values[name] = ", ".join(day_name(d, lang, short=True) for d in days_to_offer(ship, further=name == "all_days"))
@@ -1541,7 +1662,8 @@ def t(key, lang, ship, **extra):
 #   want     list of actions: "address", "prepaid", "reattempt", or "rto"
 #   asked    what we asked last: day_slot, line1, landmark, pincode, confirm, choose
 #   day, slot, line1, landmark, pincode, city, call_first
-#   not_days days that the customer has refused, so we don't offer them again
+#   not_days days that the customer has refused, so we don't offer them again. was = the day and time of a read-back that got a "no"
+#   not_time a time that doesn't suit on a day that does
 #   or_days  days that suit the customer equally well ("Saturday or Sunday")
 #   done     actions that are already in the TMS. booked = the day and slot of the delivery, in the TMS or kept by us (section 9b)
 #
@@ -1610,7 +1732,7 @@ def customer_says(conversation_id, text, spoken_in=""):
             return []                                  # a person of the desk is on this chat
         seen = read_message(text, conv, ship)
         conv["lang"] = allowed_language(spoken_in or seen["language"], ship["brand"])
-        replies = [r for r in decide(conv, ship, seen) if r]
+        replies = [r for r in decide(conv, ship, seen, bool(spoken_in)) if r]
         if conv["before"] and conv["status"] in ("open", "resolved"):
             conv["status"] = "before"                  # section 11 looks after these chats, not send_reminders()
         reply, last = "\n".join(replies), row("SELECT text FROM messages WHERE conversation_id=? AND sender IN ('agent','desk') ORDER BY id DESC", conv["id"])
@@ -1622,12 +1744,29 @@ def customer_says(conversation_id, text, spoken_in=""):
         return [reply] if reply else []
 
 
-def decide(conv, ship, seen):
+def decide(conv, ship, seen, spoken=False):
     d, lang = conv["draft"], conv["lang"]
     say = lambda key, **extra: t(key, lang, ship, **extra)
     refused, wish = {to_date(day).isoformat() for day in seen["not_days"] if to_date(day)}, to_date(seen["day"])
+    # FIX-17: "Your parcel comes on Monday" - "No" - "Which day: Monday, Tuesday, Wednesday?" Only days that the customer had named
+    # were remembered as refused. Now a plain "no" refuses the day that we had named ourselves. Who names that day later still gets it.
+    named, was = day_in_question(conv), d.get("was")
+    if seen["other_day"] and named and not seen["day"]:
+        seen["no"], seen["yes"], seen["delivery"] = True, False, False       # "another day" = not the one that we named
+    if was and seen["slot"] and not seen["day"] and not refused:
+        seen["day"], wish = was[0], to_date(was[0])    # "No" - "What should I change?" - "Morning": the day stays
+    plain_no = seen["no"] and not any(seen[k] for k in ("day", "slot", "other_time", "return", "address", "prepaid")) and "line1" not in seen
+    listed = []
     if seen["no"] and d.get("offered") and conv["stage"] == "collect" and not seen["day"]:
         refused.add(d["offered"])                      # "no" to the day that we had offered: not that one again
+    if plain_no and named and conv["stage"] == "collect":
+        # The planned day doesn't suit: only later days are offered. In all other questions it is just this one day
+        refused |= {x.isoformat() for x in open_days(KEEP_DAYS) if x.isoformat() <= named} | {named} if d.get("asked") == "visit" else {named}
+    no_day = plain_no and conv["stage"] == "collect" and d.get("asked") == "day_slot" and not named
+    d["nos"] = d.get("nos", 0) + 1 if no_day else 0
+    if no_day and (d.get("not_days") or d["nos"] > 1):
+        listed = [x.isoformat() for x in days_to_offer(ship)]        # "none of these": offer the next ones
+        refused.update(listed)
     d.pop("offered", None)
     ship["refused_days"] = d["not_days"] = sorted((refused | set(d.get("not_days", []))) - {wish and wish.isoformat()})
     if seen["day"]:
@@ -1642,6 +1781,11 @@ def decide(conv, ship, seen):
     if seen["stop"]:
         return stop_messages(conv, ship)
 
+    # Only the time is wrong, the day may stay: "Monday is fine, but another time", or "the time" after "What should I change?"
+    day = named or (was[0] if was else "")
+    if seen["other_time"] and not seen["slot"] and day and (seen["same_day"] or was or conv["stage"] == "confirm" or (wish and wish.isoformat() == day)) and not (seen["day"] and wish.isoformat() != day):
+        return other_time(conv, ship, day)
+
     # A question about a date changes nothing: answer it, then ask our open question again
     if seen["question"] == "date":
         return tell_dates(conv, ship, seen["about"])
@@ -1651,8 +1795,8 @@ def decide(conv, ship, seen):
     if "reattempt" in d.get("done", []):               # "any time is fine" after a booking is no new wish
         seen["day"], seen["slot"] = ("" if seen[k] == "any" else seen[k] for k in ("day", "slot"))
     changed = new_details(d, seen) or dropped
-    answer = answer_question(conv, ship, seen["question"]) if seen["question"] in FAQ else []
-    if answer and seen["question"] != "amount":
+    answer = [line for q in dict.fromkeys([seen["question"], *seen["also"]]) if q in FAQ for line in answer_question(conv, ship, q, spoken)]
+    if (answer and seen["question"] != "amount") or seen["question"] in ("language", "repeat"):
         seen["yes"] = seen["delivery"] = False         # "ok, but where is it from?" is not a yes yet: answer, then ask again
     if conv["stage"] == "confirm" and seen["yes"] and not changed:
         return carry_out(conv, ship)
@@ -1665,22 +1809,27 @@ def decide(conv, ship, seen):
             add_event(ship["awb"], "note_for_the_driver", "please call before coming")
     # "Will you be there, and is the address right?" (section 11)
     if conv["before"] and d.get("asked") == "visit" and not changed and not seen["address"]:
-        if seen["yes"] or (seen["delivery"] and not seen["no"]):
+        if seen["yes"] or (seen["delivery"] and not seen["no"] and not seen["slot"]):
             return confirm_visit(conv, ship)
+        if seen["slot"] and not seen["no"]:            # "Can you come after 6 PM?" for a planned evening is a question, no yes
+            return answer + ([say("faq_clock")] if seen["hour"] else []) + open_question(conv, ship, spoken)
         if seen["no"]:
             d.update(unavailable=True, asked="day_slot")
             d.pop("day", None), d.pop("slot", None)
-            return answer + [say("ask_day_slot")]
+            return answer + (hand_to_team(conv, ship, "no other day has a free slot") if nothing_left(ship) else [say("ask_day_slot")])
 
     # 3. A person is needed
     if seen["human"] or seen["question"] == "received":
         return hand_to_team(conv, ship, "customer asked for a person" if seen["human"] else "customer says the parcel already came")
 
+    if listed:
+        return answer + (hand_to_team(conv, ship, "none of the free days suits the customer") if nothing_left(ship) else [say("ask_day_slot")])
+
     # 4. Put the new details into the draft
     first = [say("no_promise_short")] if seen["promise"] else []
     if seen["slot"]:
         d["slot_said"] = True
-    elif conv["before"] and seen["day"] and not d.get("slot_said"):
+    elif conv["before"] and seen["day"] and not d.get("slot_said") and (not wish or wish.isoformat() != d.get("day")):
         d.pop("slot", None)                            # FIX-07: a new day kept the planned time without a word. Now we ask for it
     wanted = list(d.get("want", []))
     update_draft(conv, ship, seen)
@@ -1701,8 +1850,8 @@ def decide(conv, ship, seen):
 
     # 5. Nothing to act on: answer, and lead back to the delivery
     if seen["promise"]:
-        d["asked"] = "confirm" if conv["stage"] == "confirm" else "choose"
-        return first + [ask_again(conv, ship)] if conv["stage"] == "confirm" else [say("no_promise")]
+        d["asked"] = "confirm" if conv["stage"] == "confirm" else d["asked"] if conv["before"] else "choose"
+        return first + [ask_again(conv, ship)] if conv["stage"] == "confirm" or conv["before"] else [say("no_promise")]
     if seen["abusive"]:
         if conv["stage"] == "closed":
             return []                                  # we said goodbye already, no argument
@@ -1716,11 +1865,33 @@ def decide(conv, ship, seen):
         for key in ("line1", "landmark", "pincode", "city", "landmark_asked"):
             d.pop(key, None)
         return [say("ask_change"), say("ask_line1")]
-    if conv["stage"] == "confirm" and seen["no"]:
+    if conv["stage"] == "confirm" and (seen["no"] or seen["other_day"]):
+        if named:                                      # not that day again, but we remember it: maybe only the time was wrong
+            d["was"] = [named, d.get("slot", "")]
+            ship["refused_days"] = d["not_days"] = sorted({*d["not_days"], named})
         conv["stage"], d["want"], d["asked"] = "collect", [], "choose"
         for key in ("day", "slot"):
             d.pop(key, None)
+        if named and nothing_left(ship):
+            return hand_to_team(conv, ship, "no other day has a free slot")
         return [say("ask_change"), ask_again(conv, ship)]
+    if (seen["other_day"] or seen["other_time"]) and not answer:
+        if "reattempt" in d.get("done", []):           # it is in the TMS already: never a second booking, a person changes it
+            hand_to_team(conv, ship, "wants another day or time")
+            return [say("already_booked", on=d["booked"]["day"], slot=d["booked"]["slot"])]
+        if conv["stage"] in ("collect", "done"):       # "another day": which one?
+            if conv["before"] and conv["stage"] == "collect":
+                d["unavailable"] = True                # the planned time doesn't suit, so a "yes" later can't mean that one
+                d.pop("day", None), d.pop("slot", None)
+            d["asked"], conv["unclear"] = "day_slot", 0
+            return [say("ask_day_slot")]
+    if seen["question"] in ("language", "repeat") and not (seen["no"] or seen["unsure"]):
+        again = open_question(conv, ship, spoken)
+        if again or conv["stage"] == "done":
+            conv["unclear"] = 0
+            return answer + (again or (slot_lines(ship, d["booked"], lang) if d.get("booked") else [say("thanks")]))
+    if seen["call_first"]:
+        answer.append(say("call_noted"))
     if answer:
         return answer + [ask_again(conv, ship)]
     if conv["stage"] == "confirm" and (seen["day"] or seen["slot"] or seen["delivery"]):
@@ -1740,9 +1911,59 @@ def decide(conv, ship, seen):
     return [say("unclear_again" if lost_before else "unclear"), ask_again(conv, ship)]
 
 
-def answer_question(conv, ship, question):
-    """Only facts from the TMS. What we don't know, the brand has to tell."""
+def day_in_question(conv):
+    """The day that our open question is about: the planned one, the one that we offered or read back, or the one of "What time on Monday?" """
+    d = {**conv["draft"]}
+    if d.get("day") == "any":                          # "whenever it's free", and we haven't chosen one yet
+        d.pop("day")
+    delivery = "reattempt" in d.get("want", []) and "address" not in d["want"]
+    if conv["stage"] == "confirm":
+        return d.get("day", "") if delivery else ""
+    if conv["stage"] != "collect":
+        return ""
+    if d.get("asked") == "visit" or (d.get("asked") == "day_slot" and delivery and not d.get("slot")):
+        return d.get("day", "")
+    return d.get("offered", "")
+
+
+def nothing_left(ship):
+    """True if every day with a free slot has been refused."""
+    return all(day.isoformat() in ship.get("refused_days", []) for day, _ in free_slots(ship))
+
+
+def times_of(conv, ship, day):
+    """The free times of one day, without the one that the customer has just refused."""
+    free = [slot for x, slot in free_slots(ship) if x.isoformat() == day]
+    return [slot for slot in free if [day, slot] != conv["draft"].get("not_time")] or free
+
+
+def other_time(conv, ship, day):
+    """The day stays, and we offer its other times."""
+    d, lang = conv["draft"], conv["lang"]
+    slot = d.pop("slot", "") or (d.get("was") or ["", ""])[1]
+    d.update(day=day, not_time=[day, slot], asked="day_slot", want=[a for a in ORDER if a in {*d.get("want", []), "reattempt"} - {"rto"}])
+    d.pop("was", None)
+    ship["refused_days"] = d["not_days"] = [x for x in d.get("not_days", []) if x != day]
+    conv["stage"], conv["status"], conv["unclear"] = "collect", "open", 0
+    times = [s for s in times_of(conv, ship, day) if s != slot]
+    if times:
+        return [t("ask_slot", lang, ship, on=day, slots=", ".join(slot_name(s, lang) for s in times))]
+    d.pop("day"), d.update(want=[])                    # no other time that day
+    ship["refused_days"] = d["not_days"] = sorted({*d["not_days"], day})
+    return hand_to_team(conv, ship, "no other day has a free slot") if nothing_left(ship) else [t("slot_full", lang, ship), t("ask_day_slot", lang, ship)]
+
+
+def answer_question(conv, ship, question, spoken=False):
+    """Only facts from the TMS. What we don't know, the brand has to tell. spoken = in a call, where we say no name and no address."""
     lang, booked = conv["lang"], conv["draft"].get("booked")
+    if question in ("language", "repeat"):
+        return []                                      # nothing to answer: our open question comes again, in the right language
+    if question in ("address", "name") and spoken:
+        question += "_call"
+    if question == "tries" and not ship["attempt_no"]:
+        question = "tries_none"
+    if question == "address":
+        return [t("faq_address", lang, ship, address=full_address(ship))]
     if question in ("status", "when", "attempt") and conv["before"]:
         visit = visit_of(ship["awb"])
         return [t("before_reminder", lang, ship, on=visit["day"], slot=visit["slot"])]
@@ -1766,10 +1987,7 @@ def tell_dates(conv, ship, about):
             lines.append(t("tell_far_day", lang, ship, on=d.isoformat()))
     if conv["stage"] == "closed":
         return lines
-    if conv["before"] and conv["draft"].get("asked") == "visit" and conv["stage"] == "collect":
-        visit = visit_of(ship["awb"])
-        return lines + [t("before_reminder", lang, ship, on=visit["day"], slot=visit["slot"]), t("ask_visit", lang, ship)]
-    return lines + [line for line in [ask_again(conv, ship)] if line]
+    return lines + open_question(conv, ship)
 
 
 def new_details(d, seen):
@@ -1833,6 +2051,7 @@ def next_step(conv, ship):
     d, lang = conv["draft"], conv["lang"]
     say = lambda key, **extra: t(key, lang, ship, **extra)
     conv["stage"] = "collect"
+    d.pop("was", None)
 
     def ask(what, *lines):
         d["asked"] = what
@@ -1872,10 +2091,20 @@ def next_step(conv, ship):
     return [*lead, *summary(conv, ship), say("confirm")]
 
 
+def last_day(ship):
+    """
+    The last day that we agree to: KEEP_DAYS ahead. FIX-19: it counts from the first time that the customer moved the delivery to
+    a later day, else a parcel could be pushed a week further again and again. The next 3 days, the TMS rule, are always possible.
+    """
+    first = row("SELECT MIN(at) at FROM events WHERE awb=? AND (kind='slot_kept' OR (kind='trip_moved' AND detail LIKE 'the customer chose%'))", ship["awb"])["at"]
+    start = date.fromisoformat(first[:10]) if first else now().date()
+    return max(start + timedelta(days=KEEP_DAYS), now().date() + timedelta(days=BOOK_DAYS))
+
+
 def free_slots(ship):
-    """Every (day, slot) that we may offer, in order: from now to KEEP_DAYS ahead, no Sunday, and with room."""
-    taken = places_taken(ship)
-    return [(day, slot) for day in open_days(KEEP_DAYS) for slot in SLOTS if slot_open(day, slot, KEEP_DAYS) and has_room(ship, day, slot, taken)]
+    """Every (day, slot) that we may offer, in order: from now to the last day, no Sunday, and with room."""
+    taken, last = places_taken(ship), last_day(ship)
+    return [(day, slot) for day in open_days(KEEP_DAYS) if day <= last for slot in SLOTS if slot_open(day, slot, KEEP_DAYS) and has_room(ship, day, slot, taken)]
 
 
 def closest(free, wish, time, or_days=()):
@@ -1931,13 +2160,13 @@ def settle_slot(conv, ship):
         if time:
             return [], []
         far = [say("day_works", on=d["day"])] if days_ahead(wish) > BOOK_DAYS else []
-        return ask(*far, say("ask_slot", on=d["day"], slots=names(times[wish])))
+        return ask(*far, say("ask_slot", on=d["day"], slots=names(times_of(conv, ship, d["day"]))))
     if wish in times and wish == today and not slot_open(today, time):
         d.pop("slot")
         return ask(say("bad_time"), say("ask_slot", on=d["day"], slots=names(times[wish])))
 
     # The wish is not possible. Say why, once, and offer the closest free slot. Never the same refusal twice.
-    why = ("bad_range" if days_ahead(wish) > KEEP_DAYS else "bad_sunday" if wish.weekday() == 6
+    why = ("bad_range" if wish > last_day(ship) else "bad_sunday" if wish.weekday() == 6
            else "bad_time" if wish == today and not any(slot_open(today, s) for s in ([time] if time in SLOTS else SLOTS)) else "slot_full")
     d["sorry"] = d.get("sorry", []) + [why]
     again = d["sorry"].count(why)
@@ -2029,6 +2258,15 @@ def summary(conv, ship):
     return lines
 
 
+def open_question(conv, ship, spoken=False):
+    """What "Sorry, what?" needs: our open question with the planned time in front."""
+    if conv["before"] and conv["draft"].get("asked") == "visit" and conv["stage"] == "collect":
+        visit = visit_of(ship["awb"])
+        when = {"on": visit["day"], "slot": visit["slot"]}
+        return [t("before_call", conv["lang"], ship, **when)] if spoken else [t("before_reminder", conv["lang"], ship, **when), t("ask_visit", conv["lang"], ship)]
+    return [line for line in [ask_again(conv, ship)] if line]
+
+
 def ask_again(conv, ship):
     """Our open question, once more."""
     d = conv["draft"]
@@ -2040,7 +2278,7 @@ def ask_again(conv, ship):
     if asked == "visit":                               # in a call we never said the address, so we don't ask about it
         return t("ask_visit" if d.get("on_call") else "before_ask", conv["lang"], ship)
     if asked == "day_slot" and "reattempt" in d.get("want", []) and d.get("day") and not d.get("slot"):
-        free = [slot for day, slot in free_slots(ship) if day.isoformat() == d["day"]]
+        free = times_of(conv, ship, d["day"])
         if free:
             return t("ask_slot", conv["lang"], ship, on=d["day"], slots=", ".join(slot_name(s, conv["lang"]) for s in free))
     if asked in ("line1", "landmark", "pincode"):
@@ -2497,14 +2735,14 @@ def weekend_slot(ship, visit):
     The weekend means Saturday, because Dellivery doesn't deliver on Sundays, and only the next
     3 days can be booked. No Saturday in reach, or Saturday is full: the latest day with room.
     """
-    planned = date.fromisoformat(visit["day"])
+    planned, refused = date.fromisoformat(visit["day"]), ship.get("refused_days", [])
     if planned.weekday() == 5:                         # it is Saturday already: try later the same day
         for slot in reversed(SLOTS[SLOTS.index(visit["slot"]) + 1:]):
             if has_room(ship, planned, slot):
                 return planned, slot
         return None
     days = [planned + timedelta(days=i) for i in (3, 2, 1)]
-    days = sorted([d for d in days if d.weekday() != 6], key=lambda d: d.weekday() != 5)     # Saturday first
+    days = sorted([d for d in days if d.weekday() != 6 and d.isoformat() not in refused], key=lambda d: d.weekday() != 5)     # Saturday first
     for day in days:
         for slot in [visit["slot"]] + [x for x in SLOTS if x != visit["slot"]]:              # same time of day if possible
             if has_room(ship, day, slot):
@@ -2579,8 +2817,9 @@ def move_visit(conv, ship, why):
         soon = leaves_at(day, slot) - now() < timedelta(hours=CONTACTS[0][1])
         # The message about the move counts as the first try, if the new slot is less than a day away
         run("UPDATE visits SET day=?, slot=?, moves=moves+1, answered=0, step=?, tries=? WHERE awb=?", day.isoformat(), slot, int(soon), int(soon), ship["awb"])
-    conv["draft"] = {"asked": "visit", "want": [], "day": day.isoformat(), "slot": slot}
+    conv["draft"] = {"asked": "visit", "want": [], "day": day.isoformat(), "slot": slot, "not_days": conv["draft"].get("not_days", [])}
     conv["stage"] = "collect"
+    ship["refused_days"] = [*conv["draft"]["not_days"], visit["day"], day.isoformat()]          # "if another time is better": other days than the old and the new one
     say_before(conv, ship, "agent", "before_moved")
     save_chat(conv)
     add_event(ship["awb"], "trip_moved", f"{why}: from {visit['day']} {visit['slot']} to {day} {slot}")
@@ -3694,7 +3933,7 @@ async function listen(code) {
     answer = await reply.json();
   } catch (e) { answer = { problem: e.message }; }
   if (mine !== turn) return;
-  if (answer.text) { $("hint").textContent = ""; return next("said", answer.text); }
+  if (answer.text) return next("said", answer.text);
   if (!answer.problem) return next("silence");
   cantHear("app", answer.problem, code);
 }
@@ -3722,7 +3961,7 @@ function browserListens(code, mine) {
 async function next(event, text = "") {      // tell our server what happened, then say its answer
   quiet();
   const mine = ++turn;
-  if (text) add("me", text);
+  if (text) { add("me", text); $("hint").textContent = ""; }                  // we heard something: an older "I heard nothing" is not true any more
   $("state").textContent = "...";
   let answer;
   try {

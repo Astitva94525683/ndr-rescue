@@ -1694,3 +1694,175 @@ def test_the_bar_counts_every_contacted_parcel_once():
     kinds = [("resolved", "reattempt"), ("resolved", "rto"), ("with_team", None), ("open", None), ("opted_out", "opt_out"), (None, None)]
     app.standing_bar(Box(html=made.append), [{"contacted_at": "x" if s else None, "status": s, "outcome": o} for s, o in kinds])
     assert "Where the 5 contacted parcels stand" in made[0] and made[0].count("<b>1</b>") == 5
+
+
+# -- FIX-17: a refused day is not offered again ---------------------------------
+
+SUNDAY_NOON = datetime(2026, 12, 27, 12, 40, tzinfo=app.IST)
+
+
+@pytest.mark.parametrize("lang, no, gone, offered", [
+    ("en", "No", "Monday 28", "Tuesday 29, Wednesday 30"), ("en", "no, I don't want that", "Monday 28", "Tuesday 29"), ("en", "Another day please", "Monday 28", "Tuesday 29"),
+    ("hi", "nahi", "सोमवार 28", "मंगलवार 29"), ("hi", "नहीं", "सोमवार 28", "मंगलवार 29"), ("hi", "दूसरा दिन बताइए", "सोमवार 28", "मंगलवार 29"), ("ta", "இல்லை", "திங்கள் 28", "செவ்வாய் 29"), ("ta", "வேறு நாள்", "திங்கள் 28", "செவ்வாய் 29")])
+def test_no_to_the_planned_day_offers_only_later_days_on_the_call(monkeypatch, lang, no, gone, offered):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing(lang, "2026-12-28", "evening")
+    call(chat, "answer", lang="hi" if lang == "hinglish" else lang)
+    says = call(chat, "said", no)["say"]
+    assert offered in says and gone not in says, says
+
+
+def test_no_to_the_planned_day_in_the_chat_and_in_the_reminder(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb = visit("2026-12-28", "evening")
+    app.work_on_visit(awb, right_now=True)
+    chat = app.visit_of(awb)["conversation_id"]
+    assert "(Tue 29, Wed 30)" in app.customer_says(chat, "No")[0]
+    for _ in range(3):                                           # no other answer: the reminder and the move don't offer Monday either
+        app.work_on_visit(awb, right_now=True)
+    later = [m["text"] for m in app.rows("SELECT text FROM messages WHERE conversation_id=? AND sender='agent' ORDER BY id", chat)][1:]
+    assert len(later) == 3 and not any("Mon 28," in text for text in later)
+    assert app.visit_of(awb)["day"] == "2026-12-31"
+
+
+def test_who_names_the_refused_day_still_gets_it(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    call(chat, "said", "No")
+    assert "Monday 28 December, morning" in call(chat, "said", "Monday morning")["say"]
+    call(chat, "said", "yes")
+    assert (app.visit_of(awb)["day"], app.visit_of(awb)["slot"], app.visit_of(awb)["status"]) == ("2026-12-28", "morning", "confirmed")
+
+
+@pytest.mark.parametrize("text", ["Monday is okay, but another time", "same day but a different time", "not in the evening", "no, the time is wrong"])
+def test_only_the_time_is_refused_so_the_day_stays(monkeypatch, text):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    says = call(chat, "said", text)["say"]
+    if text == "no, the time is wrong":
+        assert "Tuesday 29" in says                              # no day was named: we ask for the day and the time
+    else:
+        assert says == "What time on Monday 28 December: morning, afternoon?", says
+    assert app.visit_of(awb)["status"] == "planned"
+
+
+@pytest.mark.parametrize("answer, words", [("no", "(Tue 29, Wed 30)"), ("morning", "Monday 28 Dec, morning"), ("the time", "What time on Monday 28 Dec: morning, afternoon?"), ("Tuesday", "What time on Tuesday 29 Dec"), ("Monday evening", "Monday 28 Dec, evening")])
+def test_no_to_the_read_back(monkeypatch, answer, words):
+    set_today(monkeypatch, SUNDAY_NOON)
+    chat, _ = start(parcel())
+    assert "Monday 28 Dec, evening" in say(chat, "tomorrow evening")
+    first = say(chat, "no")
+    assert "(Tue 29, Wed 30)" in first and "Mon 28" not in first
+    assert words in (say(chat, answer) if answer != "no" else first) and not tms.writes
+
+
+def test_none_of_these_days(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    assert "(Tuesday 29, Wednesday 30)" in call(chat, "said", "No")["say"]
+    assert "(Thursday 31, Friday 1, Saturday 2)" in call(chat, "said", "no")["say"]
+    assert "team" in call(chat, "said", "no")["say"] and app.visit_of(awb)["status"] == "with_team"         # no circle: a person looks for a day
+
+
+def test_no_when_every_other_day_is_full(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    monkeypatch.setattr(app, "SLOT_LIMIT", 1)
+    for i, day in enumerate(["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]):
+        for slot in app.SLOTS:
+            visit(day, slot)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    assert "team" in call(chat, "said", "No")["say"]
+
+
+# -- FIX-18: questions about what we know ---------------------------------------
+
+ASKED_IN_BOTH = [
+    ("What is the address?", "address in Bengaluru", "46, Anna Salai, Bengaluru 560076"), ("where will you deliver it", "address in Bengaluru", "46, Anna Salai"), ("address kya hai?", "Bengaluru mein", "46, Anna Salai"),
+    ("किस पते पर आएगा?", "Bengaluru में", "46, Anna Salai"), ("முகவரி என்ன?", "Bengaluru-இல்", "46, Anna Salai"),
+    ("Which phone number do you have?", "ends in 78", "ends in 78"), ("whose name is on it", "names in a call", "Kavya Rao"), ("Can someone else take it?", "someone else", "someone else"),
+    ("How do I pay?", "499", "499"), ("What time exactly?", "exact hour", "exact hour"), ("Can the driver call me first?", "call before coming", "call before coming"),
+    ("What is in the parcel and how much do I pay?", "Kurta. The amount is 499", "Kurta.\nThe amount is ₹499"), ("What is the driver's phone number", "no phone number", "no phone number"),
+    ("Can I open it before paying?", "don't have that", "don't have that"), ("which days are available", "free slot", "free slot")]
+
+
+@pytest.mark.parametrize("question, on_call, in_chat", ASKED_IN_BOTH)
+def test_customer_asks_in_the_middle(monkeypatch, question, on_call, in_chat):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb = parcel("DLV1")
+    app.save_shipment(tms.ndrs[awb], app.tenant_for("test-key"))
+    planned = app.plan_sample_visit(date(2026, 12, 28), "evening", customer=app.row("SELECT * FROM shipments WHERE awb=?", awb))
+    for _ in range(3):
+        app.work_on_visit(planned, right_now=True)
+    chat = app.visit_of(planned)["conversation_id"]
+    call(chat, "answer")
+    for before in (None, "No", "Saturday evening"):              # at the first question, while we ask for a day, and at the read-back
+        says = call(chat, "said", before or "hello?")["say"]
+        reply = call(chat, "said", question)
+        assert on_call in reply["say"] and not reply["over"], reply
+        assert reply["say"].rstrip().endswith(("?", ".", "।")) and not any(x in reply["say"] for x in ("46", "Anna", "560076", "Kavya", "{"))      # nothing private aloud
+    assert app.visit_of(planned)["status"] == "planned"
+    other = app.open_chat_once(awb)
+    said = "\n".join(app.customer_says(other, question))
+    assert in_chat in said and "send the full address" not in said, said
+    assert not tms.writes
+
+
+def test_ak_asks_for_the_address_at_the_read_back(monkeypatch):
+    """The call of Dec 27: "What is the address?" got "I don't have that detail. Wakefit can tell you." """
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "key")
+    monkeypatch.setattr(app, "ask_ai", lambda *a, **k: {"language": "en", "answer": "none", "wants": [], "not_ordered": False, "day": "none", "slot": "none", "asks": "order_detail", "call_first": False, "abusive": False})
+    awb, chat = ringing("en", "2026-12-29", "evening")
+    call(chat, "answer")
+    says = call(chat, "said", "Umm and what is the address of it bro")["say"]
+    assert "address in Bengaluru" in says and "don't have that detail" not in says and "Will you be there?" in says
+
+
+@pytest.mark.parametrize("text, starts", [("What?", "Hello, this is an automated call"), ("Sorry, can you repeat that?", "Hello, this is"), ("hello", "Hello, this is"), ("Can you speak in Hindi?", "नमस्ते"), ("tamil please", "வணக்கம்"), ("हिंदी में बोलिए", "नमस्ते")])
+def test_say_it_again_or_in_another_language(text, starts):
+    awb, chat = ringing()
+    call(chat, "answer")
+    says = call(chat, "said", text)["say"]
+    assert says.startswith(starts) and "?" in says, says
+
+
+def test_a_question_with_a_time_is_no_yes(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    assert "exact hour" in call(chat, "said", "Can you come after 6 PM?")["say"] and app.visit_of(awb)["status"] == "planned"
+
+
+# -- FIX-19: not further and further --------------------------------------------
+
+def test_a_parcel_is_not_postponed_for_ever(monkeypatch):
+    set_today(monkeypatch, SUNDAY_NOON)
+    chat, _ = start(parcel())
+    say(chat, "Saturday evening", "yes")
+    assert app.kept_slot("A1")["day"] == "2027-01-02"
+    set_today(monkeypatch, SUNDAY_NOON + timedelta(days=2))      # Tuesday: the slot isn't in the TMS yet, so it can still move
+    reply = say(chat, "please come on 5 January in the evening")
+    assert "up to 5 days ahead" in reply and "2 Jan" in reply, reply                # 7 days after the first Sunday, that is Jan 3
+    set_today(monkeypatch, SUNDAY_NOON + timedelta(days=12))
+    assert app.last_day(app.load_chat(chat)[1]) == date(2027, 1, 11)                # the next 3 days are always possible
+
+
+
+def test_yes_after_another_time_is_not_the_planned_time(monkeypatch):
+    """Random talks found this one: "another time", "it's fine", "Monday" stopped with an error."""
+    set_today(monkeypatch, SUNDAY_NOON)
+    awb, chat = ringing("en", "2026-12-28", "evening")
+    call(chat, "answer")
+    assert "Monday 28, Tuesday 29" in call(chat, "said", "another time")["say"]        # another time on Monday is possible too
+    assert "Which day" in call(chat, "said", "it's fine")["say"] or "the day" in call(chat, "said", "it's fine")["say"]
+    assert "What time on Monday 28 December" in call(chat, "said", "Monday")["say"] and app.visit_of(awb)["status"] == "planned"
+
+
+def test_no_and_no_again_doesnt_go_in_circles():
+    chat, _ = start(parcel())
+    say(chat, "I want it")
+    replies = [say(chat, "no") for _ in range(4)]
+    assert len(set(replies)) >= 3 and "team" in replies[-1], replies
