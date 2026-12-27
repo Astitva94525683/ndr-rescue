@@ -122,6 +122,7 @@ sequenceDiagram
     A->>B: "Thank you" and the call ends
 ```
 
+- **After a failure it rings too,** once, when the reminder has no answer (`no_answer()`, `may_ring()`). The desk gets the parcel at the same moment, so its rule "one reminder, then it comes to my team" holds. Who answers is back with the agent, and a call without a result goes back to the desk. Not after STOP, not at night, not for an address, not in AccioJob's tests.
 - **Voice is only ears and mouth.** `hear()` turns the recording into text, `make_voice()` turns our sentence into sound, both through OpenRouter. What to say and what to book is decided by the same code as in the chat, with the same slot limit and the same "yes" before anything changes.
 - **Two ways for each.** The first version used only the browser's built-in speech. On a real laptop it could not reach its speech service and had no Hindi voice (FIX-05). Now our app does it, and the browser's own speech is the spare: no key, no credit or a failed request switches to it, and the page says why. Typing always works.
 - **It follows the customer** (FIX-08). `hear()` isn't told a language, so Hindi after an English start is understood. `language_of_call()` switches when a message is in another script, or has two or more words and one that belongs only to another language. "Yes", "ok" or "Monday evening" fit everywhere and don't switch.

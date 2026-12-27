@@ -82,6 +82,8 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "")              # set it to register the w
 DB_PATH = os.getenv("DB_PATH", "data/ndr.db")
 REMINDER_MINUTES = float(os.getenv("REMINDER_MINUTES", "30"))
 HANDOVER_MINUTES = float(os.getenv("HANDOVER_MINUTES", "30"))
+CALL_NO_REPLY = os.getenv("CALL_NO_REPLY", "1") == "1"         # ring once when a customer didn't answer the reminder
+CALL_HOURS = (9, 20)                                           # and only from 9 AM to 8 PM
 POLL_SECONDS = float(os.getenv("POLL_SECONDS", "300"))
 AUTO_CONTACT = os.getenv("AUTO_CONTACT", "1") == "1"  # the poll also writes to customers whose webhook event got lost
 TMS_WAIT_SECONDS = float(os.getenv("TMS_WAIT_SECONDS", "40"))  # longest wait inside one chat reply
@@ -1413,6 +1415,11 @@ TEXT = {
     "hinglish": "Hello, yeh Dellivery ka automated call hai. Aapka {brand} parcel {day}, {slot} ko aa raha hai. Kya aap wahan honge?",
     "hi": "नमस्ते, यह Dellivery का ऑटोमेटेड कॉल है। आपका {brand} पार्सल {day}, {slot} को आ रहा है। क्या आप वहाँ होंगे?",
     "ta": "வணக்கம், இது Dellivery-யின் தானியங்கி அழைப்பு. உங்கள் {brand} பார்சல் {day}, {slot} வருகிறது. நீங்கள் அங்கே இருப்பீர்களா?"},
+"after_call": {
+    "en": "Hello, this is an automated call from Dellivery. We could not deliver your {brand} parcel.",
+    "hinglish": "Hello, yeh Dellivery ka automated call hai. Hum aapka {brand} parcel deliver nahi kar paaye.",
+    "hi": "नमस्ते, यह Dellivery का ऑटोमेटेड कॉल है। हम आपका {brand} पार्सल डिलीवर नहीं कर पाए।",
+    "ta": "வணக்கம், இது Dellivery-யின் தானியங்கி அழைப்பு. உங்கள் {brand} பார்சலை டெலிவரி செய்ய முடியவில்லை."},
 "call_again": {
     "en": "Sorry, I did not hear you. Please say it once more.", "hinglish": "Maaf kijiye, sunai nahi diya. Ek baar phir boliye.",
     "hi": "माफ़ कीजिए, सुनाई नहीं दिया। कृपया एक बार फिर बोलिए।", "ta": "மன்னிக்கவும், கேட்கவில்லை. தயவுசெய்து இன்னொரு முறை சொல்லுங்கள்."},
@@ -3055,7 +3062,7 @@ def start_chat(ship, test=False):
 
 
 def send_reminders():
-    """No answer: one reminder. Still no answer: the desk gets it. We don't spam."""
+    """No answer: one reminder. Still no answer: the desk gets it, and the call rings once. We don't spam."""
     limit = (now() - timedelta(minutes=REMINDER_MINUTES)).isoformat(timespec="seconds")
     late = (now() - timedelta(minutes=HANDOVER_MINUTES)).isoformat(timespec="seconds")
     for r in rows("SELECT id FROM conversations WHERE status='open' AND human=0 AND before=0 AND "
@@ -3064,15 +3071,39 @@ def send_reminders():
             conv, ship = load_chat(r["id"])
             if conv["status"] != "open" or conv["human"] or has_opted_out(ship):
                 continue
-            if conv["reminded_at"] is None:
-                conv["reminded_at"] = stamp()
-                add_message(conv, "agent", t("reminder", conv["lang"], ship) + "\n" + ask_again(conv, ship))
-                add_event(ship["awb"], "reminder_sent")
-            else:
-                conv["status"] = "with_team"
-                set_outcome(ship, "no_reply")
-                add_event(ship["awb"], "handed_to_team", "no reply after one reminder")
-            save_chat(conv)
+            no_answer(conv, ship)
+
+
+def no_answer(conv, ship, right_now=False):
+    """The next step for a customer who doesn't answer. right_now=True is the demo button: it doesn't look at the clock."""
+    if conv["reminded_at"] is None:
+        conv["reminded_at"] = stamp()
+        add_message(conv, "agent", t("reminder", conv["lang"], ship) + "\n" + ask_again(conv, ship))
+        add_event(ship["awb"], "reminder_sent")
+    else:
+        conv["status"] = "with_team"
+        set_outcome(ship, "no_reply")
+        add_event(ship["awb"], "handed_to_team", "no reply after one reminder")
+        if may_ring(conv, right_now):
+            conv["draft"]["rang"] = True
+            add_message(conv, "call", call_opening(conv, ship))
+            add_event(ship["awb"], "call_ringing", "once, because the customer didn't reply")
+    save_chat(conv)
+
+
+def may_ring(conv, right_now=False):
+    """
+    The client brief's bonus: a voice call when there is no reply. The desk's rule is "one reminder, then it comes to my team, we don't
+    spam". So the team gets the parcel at the same time as before, and the call is what the desk would do next: ring. Once per
+    chat, by day, never for AccioJob's tests, and not for an address, because that must not be said in a call.
+    """
+    d = conv["draft"]
+    return (CALL_NO_REPLY and not conv["before"] and not d.get("rang") and not d.get("test") and conv["stage"] in ("collect", "confirm") and "address" not in d.get("want", [])
+            and d.get("asked") not in ("line1", "landmark", "pincode") and (right_now or CALL_HOURS[0] <= now().hour < CALL_HOURS[1]))
+
+
+def call_opening(conv, ship):
+    return t("after_call", conv["lang"], ship) + "\n" + ask_again(conv, ship)
 
 
 def take_over(conversation_id, human=True):
@@ -3424,7 +3455,9 @@ def make_voice(chat_id, text, lang):
 
 def call_is_on(conv):
     """The call can be answered while the customer's open question is the call, or while it is running."""
-    if not conv or not conv["before"] or conv["human"] or visit_of(conv["awb"])["status"] != "planned":
+    if not conv or conv["human"]:
+        return False
+    if visit_of(conv["awb"])["status"] != "planned" if conv["before"] else not conv["draft"].get("rang") or conv["stage"] not in ("collect", "confirm"):
         return False
     last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", conv["id"])
     return bool(conv["draft"].get("on_call") or (last and last["sender"] == "call"))
@@ -3436,6 +3469,10 @@ def call_language(conv, ship, lang):
 
 def call_question(conv, ship, lang):
     """The open question of this call. At the start: "Your parcel comes on Monday. Will you be there?" """
+    conv = {**conv, "lang": lang}
+    if not conv["before"]:                             # after a failure: say who is calling, until the customer has said something
+        last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", conv["id"])["sender"]
+        return aloud([call_opening(conv, ship) if last == "call" else ask_again(conv, ship)], conv, ship)
     visit = visit_of(ship["awb"])
     if conv["draft"].get("asked") == "visit":
         return aloud([t("before_call", lang, ship, on=visit["day"], slot=visit["slot"])], {**conv, "lang": lang}, ship)
@@ -3467,8 +3504,11 @@ def next_words(chat_id, event, text="", lang=""):
 
         def end(key, detail):
             conv["draft"].pop("on_call", None), conv["draft"].pop("silent", None)
-            save_chat(conv)
             add_event(ship["awb"], "call_ended", detail)
+            if not conv["before"] and conv["status"] == "open" and key != "call_use_chat":
+                conv["status"] = "with_team"           # nothing was settled in the call: it stays with the desk, as before the call
+                add_event(ship["awb"], "handed_to_team", "the call ended without a result")
+            save_chat(conv)
             return {"say": t(key, lang, ship) if key else "", "voice": VOICE[lang], "over": True}
 
         if event == "decline":
@@ -3492,6 +3532,8 @@ def next_words(chat_id, event, text="", lang=""):
         # answer, language, or the first silence: say the open question (again)
         if event == "answer" and not d.get("on_call"):
             add_event(ship["awb"], "call_answered", f"in the browser, {LANGUAGE[lang]}")
+            if not conv["before"]:                     # somebody is there: the agent takes the chat back. No new reminder if they say nothing
+                conv["status"], conv["waiting_since"], conv["reminded_at"] = "open", stamp(), stamp()
         d["on_call"], conv["lang"] = True, lang
         if event == "silence":
             d["silent"] = True
@@ -3779,7 +3821,7 @@ def call_voice(chat_id: str, lang: str = "", first: bool = False):
 @api.get("/call/{chat_id}", response_class=HTMLResponse)
 def call_page(chat_id: str):
     conv, ship = load_chat(chat_id)
-    if not conv or not conv["before"]:
+    if not conv or not (conv["before"] or conv["draft"].get("rang")):
         raise HTTPException(404, "Not found")
     data = {"id": chat_id, "on": call_is_on(conv), "lang": "hi" if conv["lang"] == "hinglish" else conv["lang"], "voices": VOICE, "app": bool(OPENROUTER_API_KEY)}
     return CALL_PAGE.replace("__CALL__", json.dumps(data).replace("<", "\\u003c"))
@@ -4081,11 +4123,14 @@ def customer_screen(st, chat_id):
         st.query_params.from_dict({"customer": st.session_state.customer})
         st.rerun()
     plan = visit_of(ship["awb"]) if conv["before"] else None
+    rings = not conv["before"] and call_is_on(conv)
 
     @st.fragment(run_every=4)                # shows reminders and messages of the desk without a reload
     def live():
         if plan and visit_of(ship["awb"]) != plan:
             st.rerun()                       # the call on the other page changed the plan: the buttons must change too
+        if not plan and call_is_on(load_chat(chat_id)[0]) != rings:
+            st.rerun()                       # the call starts to ring, or it is over
         bubbles(st, chat_id, head=chat_head(f"Automated assistant · your {ship['brand']} order"))
 
     live()
@@ -4094,11 +4139,32 @@ def customer_screen(st, chat_id):
         if text:
             customer_says(chat_id, text)
             st.rerun()
+    else:
+        after_buttons(st, chat_id, conv, rings)
     text = st.chat_input("Type a message in any language", max_chars=1000)
     if text:
         with st.spinner("Dellivery is typing..."):
             customer_says(chat_id, text)
         st.rerun()
+
+
+def answer_button(st, chat_id, more=""):
+    st.link_button("Answer the call (opens a new tab)", f"/call/{chat_id}", type="primary", icon=":material/call:", width="stretch")
+    st.caption("This is a call in the browser, not a phone call. Please allow the microphone." + more)
+
+
+def after_buttons(st, chat_id, conv, rings):
+    """After a failure: answer the call, or don't reply at all and see what happens (a demo helper, only for who came from the start page)."""
+    if rings:
+        answer_button(st, chat_id)
+    elif conv["status"] == "open" and not conv["human"] and "customer" in st.session_state:
+        if st.button("Don't reply (jump to the next step)", type="tertiary", help=f"Only for the demo. In real life the reminder comes after {REMINDER_MINUTES:.0f} minutes, and {HANDOVER_MINUTES:.0f} minutes later "
+                     "the team gets the chat and the call rings once."):
+            with chat_lock(chat_id):
+                conv, ship = load_chat(chat_id)
+                if conv["status"] == "open" and not conv["human"] and not has_opted_out(ship):
+                    no_answer(conv, ship, right_now=True)
+            st.rerun()
 
 
 def before_buttons(st, chat_id, ship):
@@ -4108,8 +4174,7 @@ def before_buttons(st, chat_id, ship):
         return ""
     last = row("SELECT sender FROM messages WHERE conversation_id=? ORDER BY id DESC", chat_id)
     if last and last["sender"] == "call":
-        st.link_button("Answer the call (opens a new tab)", f"/call/{chat_id}", type="primary", icon=":material/call:", width="stretch")
-        st.caption("This is a call in the browser, not a phone call. Please allow the microphone. Or press a key:")
+        answer_button(st, chat_id, " Or press a key:")
         yes, no = st.columns(2)
         if yes.button("Press 1: I will be there", width="stretch"):
             return "yes"

@@ -33,7 +33,7 @@ A booked re-attempt is not yet a delivery: the first two need the delivery resul
 
 ## Scope
 
-**In:** poll and webhook, web chat in four languages, new slot, corrected address with pincode check, prepaid, return, STOP, one reminder, write-back, timeline, console, settings per brand.
+**In:** poll and webhook, web chat in four languages, new slot, corrected address with pincode check, prepaid, return, STOP, one reminder, then one call in the browser while the desk gets the parcel, write-back, timeline, console, settings per brand.
 
 **A later day than the TMS allows.** The TMS takes today up to 3 days ahead. Who is away until Friday wants Saturday, so we keep that slot, up to 7 days ahead, say that it is kept and not booked, and book it when the TMS takes it.
 

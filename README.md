@@ -75,7 +75,7 @@ The second call answers only when the write to the TMS is finished.
 | Extra | Before the delivery: two messages, a call, then a new slot | done on **sample data** |
 | Extra | The call: a web page rings, speaks, listens and books a free slot | done **in the browser**, no phone is dialled |
 | Extra | The AI answers questions in its own words | built, **off** until the desk switches it on in the console ("AI check"), see below |
-| Bonus | Voice call when there is no reply after a failure | not built |
+| Bonus | Voice call when there is no reply after a failure | done **in the browser**, it rings once, see [the call after a failure](#the-call-after-a-failure) |
 
 ## When the customer wants another day
 
@@ -108,6 +108,17 @@ Normally every reply is one of our fixed sentences. With the switch on, the AI m
 - **Cost:** about 4 paise per answer (estimate from the price list: 700 tokens in, 80 out). It may use 60% of the daily AI limit, so reading messages goes on when it is used up.
 - **The test endpoints always get the fixed sentences.** A test needs the same answer every time, and it would use up the AI limit of the live link.
 
+## The call after a failure
+
+A customer who doesn't answer gets one reminder after 30 minutes. 30 minutes later the desk gets the parcel, and at that moment the call rings once. The customer page then shows **Answer the call**.
+
+- **Why at that moment.** On the kick-off call the desk said: "One reminder. Then it comes to my team. We don't spam." The bonus in the brief is a call when there is no reply. Both fit together this way: the team gets the parcel as early as before, and the call does what the desk would do next. There is no second call and no further message.
+- **What it can do.** The same as the chat: say why we call, ask the open question, take a day and a time, read it back, and book after a clear yes. Then the parcel leaves the desk's list. Nobody answers, or nothing is settled: it stays with the desk.
+- **When it doesn't ring.** After STOP, before 9 AM and after 8 PM, when the desk is on the chat already, for an address problem (an address must not be said aloud), and in the automated tests.
+- **To see it quickly,** open a customer from the start page and press **Don't reply (jump to the next step)** twice. `CALL_NO_REPLY=0` switches it off.
+
+It uses the same call page as the part below, so no phone rings.
+
 ## Before the delivery: what is real and what is not
 
 | Real, and tested | Not real |
@@ -134,7 +145,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 689 tests, no internet needed
+pytest -q                                                       # 702 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -211,6 +222,7 @@ The first two are ideas by Astitva for the part before the delivery. Both decide
 | 7 days, not more | rule by Astitva, code by Claude | Astitva wanted the reason for the 7 days in this README. Checking it, Claude found that a kept slot could be moved again and again, so now the 7 days count from the first one (`FIX-19`) |
 | A question is no yes | found and fixed by Claude | while testing the next change, "Will you come at 5?" before a delivery confirmed the visit (`FIX-20`), and "I will be there" was not understood (`FIX-21`). Short messages like "why?", "nobody called me", "I have no cash" or "hi" got "I didn't understand that" (`FIX-22`). Then whole conversations showed the worst one: "is it confirmed?", "can you confirm?" and "haan boliye" (yes, tell me) booked the delivery, because they contain a yes word (`FIX-23`). All are fixed, and every reply in the 300 sample chats stayed the same |
 | Answers in the AI's own words | decided by Astitva, built by Claude | Astitva kept finding questions that the fixed sentences answered badly, and wanted the AI to answer. Claude built it so that the code keeps every fact and reads each text first. Claude had no AI key, so it tested that reading with 115 texts of its own, good and wrong ones, and played 12,000 random talks twice, switch on and off: no booking changed, and in 6 talks the team was called later because the AI could answer |
+| The call after a failure | decided by Astitva, built by Claude | Astitva wanted the call also for customers who don't reply after a failed delivery, the bonus in the brief. Claude reused the browser call and placed it so that the desk's rule "one reminder, then it comes to my team" still holds |
 | A last check against the brief | asked by Astitva, done by Claude | Astitva wanted the whole build compared with the problem statement once more. Claude played 32 new chats and found gaps: when the webhook lost a failure, the parcel was listed but the customer got no message (`FIX-24`). "ha", "okk" and a thumbs-up were no yes, and "call me instead" was not understood (`FIX-25`). In the address chat a pincode alone got the same question again, and an address in Hindi or Tamil letters was answered in English (`FIX-26`). A second insult and "it was damaged last time" got "I didn't understand" (`FIX-27`). The discovery note was too long and is now two pages |
 | One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console |
 | One login, all customers | decided by Astitva, code by Claude | Claude first made 15 made-up customers. Astitva wanted every original customer of the pilot list, behind one demo login, and no second password for the console. Google sign-in was discussed and left for later, because without a list of people anybody could log in |

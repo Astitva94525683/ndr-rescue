@@ -2388,3 +2388,117 @@ def test_what_is_no_return_and_no_complaint(text, wanted):
     say(chat, text)
     conv = app.load_chat(chat)[0]
     assert conv["status"] == "open" and "rto" not in conv["draft"]["want"] and (not wanted or conv["draft"]["want"] == wanted), conv
+
+
+# -- The call after a failure, when nobody answers -----------------------------------
+
+def silent_customer(monkeypatch, awb="A1", minutes=62, **details):
+    """A failed delivery, one reminder, no answer to anything. Like in real life: the webhook opens the chat."""
+    app.save_shipment(tms.ndrs[parcel(awb, **details)], app.tenant_for(app.TMS_API_KEY))
+    chat, clock = app.open_chat_once(awb), app.now()
+    for later in (31, minutes):
+        set_today(monkeypatch, clock + timedelta(minutes=later))
+        app.send_reminders()
+    return chat
+
+
+def rang(chat):
+    return [m["text"] for m in app.rows("SELECT text FROM messages WHERE conversation_id=? AND sender='call'", chat)]
+
+
+def test_the_call_rings_once_when_the_team_gets_the_parcel(monkeypatch):
+    chat = silent_customer(monkeypatch)
+    assert kinds("A1") == ["delivery_failed", "contacted", "reminder_sent", "handed_to_team", "call_ringing"]
+    assert app.load_chat(chat)[0]["status"] == "with_team" and len(rang(chat)) == 1       # the team has it, as before
+    for hours in (1, 2, 24):
+        set_today(monkeypatch, MONDAY + timedelta(hours=hours + 2))
+        app.send_reminders()
+    assert len(rang(chat)) == 1 and app.row("SELECT COUNT(*) n FROM messages WHERE conversation_id=?", chat)["n"] == 3      # no spam
+    assert client.get(f"/call/{chat}").status_code == 200
+
+
+@pytest.mark.parametrize("lang, first, wish, yes", [("en", "We could not deliver your Plum parcel", "tomorrow evening", "yes"), ("hi", "डिलीवर नहीं कर पाए", "कल शाम", "हाँ"), ("ta", "டெலிவரி செய்ய முடியவில்லை", "நாளை மாலை", "ஆமா")])
+def test_the_call_books_after_a_clear_yes(monkeypatch, lang, first, wish, yes):
+    chat = silent_customer(monkeypatch, lang=lang)
+    opening = call(chat, "answer")
+    assert first in opening["say"] and not opening["over"] and "Kavya" not in opening["say"] and "Anna Salai" not in opening["say"]
+    again = call(chat, "said", wish)
+    assert "29" in again["say"] and tms.writes == [] and not again["over"]
+    assert call(chat, "said", {"en": "is it confirmed?", "hi": "हाँ बोलिए", "ta": "ஆமா சொல்லுங்க"}[lang])["over"] is False and tms.writes == []
+    assert call(chat, "said", yes)["over"] is True
+    assert len(tms.writes) == 1 and app.load_chat(chat)[0]["status"] == "resolved"
+    assert app.row("SELECT outcome FROM shipments")["outcome"] == "reattempt"
+    assert call(chat, "said", "Wednesday morning") == 409 and len(tms.writes) == 1      # the call is over, nothing is booked twice
+
+
+@pytest.mark.parametrize("steps", [["decline"], ["answer", "hangup"], ["answer", "silence", "silence"]])
+def test_without_a_result_it_stays_with_the_team(monkeypatch, steps):
+    chat = silent_customer(monkeypatch)
+    for step in steps:
+        call(chat, step)
+    for minutes in (100, 200, 2000):
+        set_today(monkeypatch, MONDAY + timedelta(minutes=minutes))
+        app.send_reminders()
+    assert app.load_chat(chat)[0]["status"] == "with_team" and len(rang(chat)) == 1 and tms.writes == []
+    assert "reminder_sent" not in kinds("A1")[4:]
+
+
+def test_stop_in_the_call_and_never_a_call_after_stop(monkeypatch):
+    chat = silent_customer(monkeypatch)
+    call(chat, "answer")
+    assert call(chat, "said", "stop calling me")["over"] is True
+    assert app.load_chat(chat)[0]["status"] == "opted_out" and call(chat, "answer") == 409
+    second = silent_customer(monkeypatch, "A2")
+    assert rang(second) == [] and app.row("SELECT COUNT(*) n FROM messages WHERE conversation_id=?", second)["n"] == 0
+
+
+def test_who_is_not_called(monkeypatch):
+    assert rang(silent_customer(monkeypatch, "N1", reason="ADDRESS_ISSUE", remark="Address incomplete")) == []       # an address must not be said aloud
+    set_today(monkeypatch, MONDAY.replace(hour=22))
+    late = silent_customer(monkeypatch, "N2")
+    assert rang(late) == [] and app.load_chat(late)[0]["status"] == "with_team"                                     # not at night, the team gets it
+    set_today(monkeypatch, MONDAY)
+    chat, _ = start(parcel("N3"))                                                                                    # a chat of AccioJob's tests
+    monkeypatch.setattr(app, "CALL_NO_REPLY", False)
+    off = silent_customer(monkeypatch, "N4")
+    monkeypatch.setattr(app, "CALL_NO_REPLY", True)
+    assert rang(off) == [] and rang(chat) == [] and app.load_chat(chat)[0]["status"] == "with_team"
+    assert client.get(f"/call/{chat}").status_code == 404
+
+
+def test_the_desk_takes_over_while_it_rings(monkeypatch):
+    chat = silent_customer(monkeypatch)
+    app.take_over(chat)
+    assert call(chat, "answer") == 409
+
+
+def test_an_address_in_the_call_goes_to_the_chat(monkeypatch):
+    chat = silent_customer(monkeypatch)
+    call(chat, "answer")
+    answer = call(chat, "said", "my address is wrong")
+    assert answer["over"] is True and app.load_chat(chat)[0]["status"] == "open"
+
+
+def test_the_customer_page_shows_the_call(monkeypatch):
+    chat = silent_customer(monkeypatch)
+    page = screen(chat=chat)
+    assert not page.exception and any("Answer the call" in str(b.proto) for b in page.main if "link_button" in str(type(b.proto)).lower() or "LinkButton" in str(type(b.proto)))
+
+
+def test_the_demo_button_skips_the_waiting(monkeypatch):
+    set_today(monkeypatch, MONDAY.replace(hour=22))                                  # also in the evening
+    app.save_shipment(tms.ndrs[parcel()], app.tenant_for(app.TMS_API_KEY))
+    chat, button = app.open_chat_once("A1"), "Don't reply (jump to the next step)"
+    assert button not in [b.label for b in screen(chat=chat).button]                 # a customer with the link doesn't see it
+    page = screen(chat=chat)
+    page.session_state["customer"] = "A1"
+    page.run()
+    click(page, button)
+    assert kinds("A1")[-1] == "reminder_sent" and rang(chat) == []
+    click(page, button)
+    assert kinds("A1")[-2:] == ["handed_to_team", "call_ringing"] and button not in [b.label for b in page.button]
+    assert "tomorrow" not in (first := call(chat, "answer")["say"]) and "We could not deliver" in first
+    page.run()
+    call(chat, "said", "Wednesday evening")
+    call(chat, "said", "yes")
+    assert len(tms.writes) == 1
