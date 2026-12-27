@@ -42,6 +42,7 @@ flowchart LR
 3. **Rules** look for known phrases: days, slots, yes, no, cancel, UPI and so on. If no unknown word is left, the message is understood and no AI is called.
 4. **AI** reads the rest, through OpenRouter. It gets the masked text and must fill in a small form (language, wishes, day, slot, question). Its answer is checked field by field.
    A **question** ("where is it from?", "what is today's date?") is answered from our data and changes nothing. What the TMS doesn't tell us, we say that we don't know. Then the open question comes again.
+   A **doubt** ("not sure", "maybe", "pata nahi") or a "not" beside a yes word is checked last. It takes a "yes" away, also one from the AI, and never adds one (FIX-16).
 5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back. `settle_slot()` checks the day against the calendar and the limit of places, and offers the closest free slot if the wish is not possible.
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.

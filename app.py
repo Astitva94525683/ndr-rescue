@@ -481,6 +481,31 @@ CANT_COME = any_of(r"re-?schedule\w*|postpone\w*|(?:some |any )?other (?:day|tim
                    r"wo ?n'?t be (?:there|home|at home|available|free)|out of (?:town|station)|travelling|traveling|busy|(?:kisi )?(?:aur|doosre|dusre) (?:din|time|samay)|ghar (?:pe|par) nah?i+n?|"
                    r"nah?i+n? (?:rahunga|rahungi|hounga|houngi|milunga|milungi|aa(?:unga|ungi))|(?:किसी )?(?:और|दूसरे) (?:दिन|समय|टाइम)|घर (?:पर|पे) नहीं|नहीं (?:रहूंगा|रहूँगा|रहूंगी|रहूँगी|होऊंगा|मिलूंगा|मिलूंगी)|"
                    r"बाहर|बिज़ी|बिजी|रीशेड्यूल|வேறு (?:நாள்|நேரம்)|வேற (?:நாள்|நேரம்)|இருக்க ?மாட்டேன்|வீட்டில் இல்லை|முடியாது|வெளியூர்|பிஸி|vera (?:naal|neram)|irukka ?maatt?en")
+# FIX-16: on a test call "not sure" booked the delivery: the rules found "sure" (yes) and skipped "not" as a small word.
+# UNSURE: the customer doesn't know yet. NOT_YES: a yes word with a "not" in front ("isn't correct") or behind it. NOT_COME: "don't come".
+# read_message() uses them only to take a yes away. They never add one, so all other messages are read as before.
+_A_BIT = r"(?:(?:so|really|very|quite|too|that|totally|fully|completely|entirely|exactly|even|yet|be|a|\d+ ?%) )*"
+UNSURE = re.compile(any_of(
+    r"(?:i'?m |i am )?not " + _A_BIT.replace("*", "?") + r"(?:\w+ )?(?:sure|certain|confirmed|decided)|sure not(?=\W*$)|unsure|uncertain|undecided|no idea|no clue|idk|dunno|(?:i )?(?:do ?n'?t|do not|did ?n'?t) (?:really |even )?know|"
+    r"may ?be|perhaps|possibly|probably|might|hopefully|i (?:think|guess|suppose|hope)(?: so)?(?=\W*$)|(?:it |that )?depends|not yet|not now|"
+    r"(?:ca ?n'?t|cannot|can not|could ?n'?t) (?:be )?(?:say|sure|certain|confirm|decide|tell|promise)|(?:have ?n'?t|have not|not) decided|"
+    r"(?:(?:i )?will|i'?ll|let me|have to|need to|going to) (?:first |just |have to |need to )?(?:check|think|ask|confirm|decide|let you know|tell you|inform you|get back|see(?! you))|"
+    r"are (?:you|u) sure|(?:just )?wait(?= a |\W*$)|hold on|(?:only )?if (?:i'?m|i am|we are|i will be|i'?ll be) (?:there|home|at home|free|available|back)|"
+    r"(?:mujhe )?(?:pata|pta|maa?lu+m|maloom) (?:nah?i+n?|nhi)(?! (?:badal|mil|change|galat|sahi|theek|thik))(?: hai)?|(?:mujhe )?(?:nah?i+n?|nhi) (?:pata|pta|maa?lu+m|maloom)(?: hai)?|kya pata|shaa?ya?d|ho sakta hai|"
+    r"(?:abhi )?(?:sure|pakka|confirm|fix|final|tay) (?:nah?i+n?|nhi)(?: hai| hu| hun| hoon)?|(?:keh|kah|bol) (?:nah?i+n?|nhi) sakt[aei]|dekh(?:ta|ti|te|unga|ungi|oonga|enge|ke|kar)(?: hu| hun| hoon| hain)?|"
+    r"soch(?:ta|ti|te|unga|ungi|oonga|enge|ke|kar|na)(?: hu| hun| hoon| hain| padega| hai)?|bata(?:ta|ti|te|unga|ungi|oonga|a)(?: hu| hun| hoon)|bataunga|bataungi|bata (?:dunga|dungi|doonga|doongi)|poo?ch(?: ke| kar|ta|ti|ke|kar|unga|ungi|oonga)(?: hu| hun| hoon)?|ruko|rukiye|"
+    r"(?:मुझे )?(?:पता|मालूम) (?:नहीं|नही)(?! (?:मिल|बदल))(?: है)?|(?:मुझे )?(?:नहीं|नही) (?:पता|मालूम)(?: है)?|क्या पता|शायद|हो सकता है|(?:अभी )?(?:पक्का|कन्फर्म|कंफर्म|कन्फ़र्म|श्योर|शुअर|तय|फाइनल|निश्चित) (?:नहीं|नही)(?: है| हूँ| हूं)?|"
+    r"(?:कह|बोल|बता) (?:नहीं|नही) सकत[ाीे]|देख(?:ता|ती|ते|ूंगा|ूँगा|ूंगी|ूँगी|ेंगे|कर|के)(?: हूँ| हूं| हैं)?|सोच(?:ता|ती|ते|ूंगा|ूँगा|ूंगी|ूँगी|ेंगे|कर|के|ना)(?: हूँ| हूं| हैं| है| पड़ेगा)?|"
+    r"बता(?:ता|ती|ते) (?:हूँ|हूं|हैं)|बताऊंगा|बताऊँगा|बताऊंगी|बताऊँगी|बता (?:दूंगा|दूँगा|दूंगी|दूँगी)|पूछ(?:ता|ती|ूंगा|ूँगा|ूंगी|ूँगी|कर|के)(?: हूँ| हूं)?|रुको|रुकिए|नॉट (?:श्योर|शुअर)|मेबी|"
+    r"(?:எனக்கு )?தெரிய(?:வில்லை|ல|லை|ாது)|ஒருவேளை|இருக்கலாம்|(?:உறுதி|நிச்சயம்|கன்ஃபார்ம்|கன்பார்ம்|ஷ்யூர்)(?:யாக|யா)? (?:இல்லை|இல்ல|தெரிய[\u0B80-\u0BFF]*)|பார்க்கலாம்|பாக்கலாம்|பார்ப்போம்|பாப்போம்|"
+    r"யோசி[\u0B80-\u0BFF]*(?: சொல்[\u0B80-\u0BFF]*)?|(?:பிறகு|அப்புறம்|பின்னர்|கேட்டு) சொல்[\u0B80-\u0BFF]*|சொல்ல முடிய[\u0B80-\u0BFF]*|சந்தேகம்|நாட் ஷ்யூர்|மேபி|"
+    r"(?:enakku )?theriya(?:la|lai|dhu|thu|adhu|athu|villai)|oru ?velai?|(?:sure|confirm|urudhi) illai?|paa?r?k?kalaa?m|paa?r?p?pom|yosi(?:chu|kk)\w*(?: sol\w*)?|(?:apram|apro|appuram|aprom|piragu|kettu|ketu) sol\w*").pattern
+    + r"|^\W*(?:yes|sure|ok(?:ay)?|correct|right|haan)\s*\?+\W*$", re.I)
+NOT_YES = any_of(
+    r"(?:not|never|(?:is|are|was|does|do|did|wo|ai|ca) ?n'?t|cannot|can not) " + _A_BIT + r"(?:yes|ok(?:ay)?|sure|correct|right|fine|good|works?|confirm(?:ed)?|perfect|done|sahi|theek|thee?k|thik)|"
+    r"(?:confirm|book|final|ok) (?:mat|na) (?:kar\w*|kijiye)|(?:कन्फर्म|कंफर्म|कन्फ़र्म|बुक|फाइनल|ओके) (?:मत|न) (?:करो|करना|करें|कीजिए|कर)|சரி(?:யாக |யா | )?(?:யில்ல|இல்ல|கிடையா)")
+NOT_COME = any_of(r"(?:do ?n'?t|do not|never|mat) (?:come|deliver|bring|send|aa?na|aao|aaiye|laa?na|bhejna|bhejo)(?! (?:late|before|after|without|with|alone|any|today|it back|jaldi|der))|(?:aa?na|bhejna|laa?na|bhejo) mat|"
+                  r"मत (?:आना|आओ|आइए|भेजना|भेजो|लाना)|(?:आना|भेजना|लाना) मत|வராதீ|வராதே|வர வேண்டாம்|varaa?dh?ee?nga|vara vendaa?m")
 MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
 MONTH_DATE = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({MONTHS})[a-z]*\b|\b({MONTHS})[a-z]*\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 DAY_NUMBER = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th|\s*(?:tarikh|taarikh|तारीख|தேதி))(?=\W|$)", re.I)
@@ -762,7 +787,7 @@ def date_question(text):
 
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
          "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
-         "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False}
+         "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False, "unsure": False}
 
 
 def read_rules(text):
@@ -1061,12 +1086,23 @@ def read_message(text, conv, ship):
     language = detect_language(masked, conv["lang"])
     if conv["draft"].get("asked") == "visit" and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
+    waits_for_yes = conv["draft"].get("asked") == "visit" or conv.get("stage") == "confirm"
+    doubt, against = UNSURE.search(masked), NOT_YES.search(masked) or NOT_COME.search(masked)            # FIX-16
+    if doubt and not (waits_for_yes and CANT_COME.search(masked)):
+        others = read_rules(UNSURE.sub(" ", masked))
+        if others["sure"] and not any(others[k] for k in others if k not in ("yes", "thanks", "sure")):
+            return {**EMPTY, **address, "unsure": True, "language": language}                            # only a doubt, nothing else to read
+        seen.update(sure=False, no=seen["no"] and others["no"], address=seen["address"] and others["address"])
+    elif against and not doubt and not (seen["stop"] or seen["day"] or seen["slot"]) and (waits_for_yes or NOT_YES.search(masked)):
+        seen.update(no=True, delivery=False, sure=False)
     if not seen["sure"] and OPENROUTER_API_KEY:
         form = ask_ai(hide_known(masked, ship), conv["draft"].get("asked", ""), conv["id"])
         if form:
             seen = form_to_seen(form, seen)
             if form.get("language") in ("en", "hi", "hinglish", "ta") and re.search(r"[a-z]", masked, re.I):
                 language = form["language"]
+    if doubt or against:                                                 # whatever the rules or the AI said: this is no yes
+        seen.update(yes=False, unsure=bool(doubt), delivery=seen["delivery"] and not waits_for_yes)
     if seen["day"] == "any" and any(seen[k] for k in ("promise", "human", "prepaid", "return", "question")):
         seen["day"] = ""                                                 # "I want my refund as soon as possible" is no wish for a day
     return {**seen, **address, "language": language}
@@ -1393,6 +1429,9 @@ TEXT = {
 "unclear": {
     "en": "Sorry, I didn't understand that.", "hinglish": "Maaf kijiye, main samajh nahi paaya.",
     "hi": "माफ़ कीजिए, मैं समझ नहीं पाया।", "ta": "மன்னிக்கவும், எனக்குப் புரியவில்லை."},
+"unsure": {
+    "en": "That's okay. I need a clear yes, or another day and time.", "hinglish": "Koi baat nahi. Mujhe saaf haan chahiye, ya koi aur din aur samay bataiye.",
+    "hi": "कोई बात नहीं। कृपया साफ़ हाँ कहें, या कोई और दिन और समय बताएँ।", "ta": "பரவாயில்லை. தெளிவாக ஆம் என்று சொல்லுங்கள், அல்லது வேறு நாளும் நேரமும் சொல்லுங்கள்."},
 "unclear_again": {
     "en": "I still don't get it, sorry. Short words help me, or reply \"agent\" and our team will help.", "hinglish": "Maaf kijiye, ab bhi samajh nahi aaya. Chhote shabdon mein likhein, ya \"agent\" likhein toh hamari team madad karegi.",
     "hi": "माफ़ कीजिए, अब भी समझ नहीं आया। छोटे शब्दों में लिखें, या \"agent\" लिखें तो हमारी टीम मदद करेगी।", "ta": "மன்னிக்கவும், இன்னும் புரியவில்லை. சுருக்கமாக எழுதுங்கள், அல்லது \"agent\" என்று அனுப்புங்கள், எங்கள் குழு உதவும்."},
@@ -1689,6 +1728,8 @@ def decide(conv, ship, seen):
     conv["unclear"] += 1
     if conv["unclear"] >= 4:                           # we are going in circles
         return hand_to_team(conv, ship, "the agent did not understand 4 messages in a row")
+    if seen["unsure"] and (conv["stage"] == "confirm" or d.get("asked") in ("visit", "choose")):
+        return [say("unsure"), ask_again(conv, ship)]  # FIX-16: "not sure" is no yes. Nothing is booked, the question stays open
     if seen["question"] == "other":
         return [say("off_topic"), ask_again(conv, ship)]
     d["lost"] = not lost_before

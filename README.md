@@ -115,7 +115,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 262 tests, no internet needed
+pytest -q                                                       # 388 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -156,7 +156,7 @@ git clone https://github.com/Astitva94525683/ndr-rescue && bash ndr-rescue/deplo
 - The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees. For the voice OpenRouter reports no price with the answer, so the app estimates it from the length.
 - An address without commas or numbers can be split wrongly. That is why the agent reads it back before saving.
 - **The customer's voice leaves our server**, because a service has to turn it into text: with a key it goes through OpenRouter to a provider that doesn't collect it (`data_collection: deny`), without a key to the browser maker (Chrome to Google, Edge to Microsoft). A text can be masked, a voice can't. So the call never says a name or an address, asks people not to say theirs, and an address change goes to the chat. We can't stop a customer from saying one aloud.
-- On the live link the call speaks English, Hindi and Tamil. The listening was tried there with recordings only, not yet with a person at a microphone. In that test it once wrote down an answer that nobody had given, so it now gets stricter instructions (`FIX-15`). Nothing changes without a "yes" to the read-back.
+- On the live link the call speaks English, Hindi and Tamil. The listening was tried there with recordings, not measured with real callers. In the first test it once wrote down an answer that nobody had given, so it now gets stricter instructions (`FIX-15`). In the second test it wrote down the right words in all three languages. Nothing changes without a "yes", and a doubt ("not sure", "maybe", "pata nahi") is never a yes (`FIX-16`).
 - A kept slot is a promise from us, not from the courier. If the TMS refuses it later, we say sorry and the desk takes over. Whether a parcel may wait up to 7 days in the depot is a question for Dellivery.
 - "Next week" means its Monday until the customer names another day.
 - Without a key the call hears only the language of the button.
@@ -183,6 +183,7 @@ Two ideas by Astitva for the part before the delivery. Both decide what to do wi
 | The call in the browser | idea by Astitva, research and code by Claude | Astitva wanted a call that can also change the slot. Claude compared phone services and proposed the browser, Astitva chose it |
 | Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
 | Later days | tested and asked for by Astitva, code by Claude | on the live link Astitva asked for "Saturday or Sunday" and got the same refusal twice. Astitva set the rule: check the day against the limit, agree if there is room, else offer the closest slot. Claude found the way to do it although the TMS takes only 3 days: keep the slot and book it later (`FIX-14`) |
+| "Not sure" is no yes | found by Astitva, fixed by Claude | on a call on the live link "not sure" confirmed the delivery, because the rules saw "sure". Now a separate check takes the yes away from a doubt or a "not", in the chat and in the call, also when the AI said yes (`FIX-16`). All replies in the 300 sample chats stayed the same |
 | Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |
 | The look of the screens | asked by Astitva, designed by Claude | Astitva wanted it more professional before the final test. Colors are in `.streamlit/config.toml`, the rest is `LOOK` in `app.py`. It was checked with drawn pictures of each page |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |

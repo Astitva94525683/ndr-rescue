@@ -740,6 +740,103 @@ def test_a_refused_day_is_not_a_wish(text, day, no):
     assert (seen["day"], seen["no"], seen["return"]) == (day, no, False)
 
 
+# -- FIX-16: a doubt is no yes ---------------------------------------------------------------------
+# Ak said "not sure" on a test call, and the agent answered "Thank you. The driver will come on Monday."
+
+DOUBTS = ["not sure", "I'm not sure", "not 100% sure", "unsure", "maybe", "yes maybe", "ok but I am not sure", "I don't know", "no idea", "not confirmed yet", "I can't confirm now",
+          "ok let me check", "ok wait", "I will confirm later", "yes if I am home", "sure?", "are you sure", "ok let me ask my wife",
+          "pata nahi", "sure nahi hu", "haan shayad", "confirm nahi hai", "theek hai dekhte hain", "ok soch ke batata hu", "puch ke batata hu",
+          "पता नहीं", "मुझे नहीं पता", "हाँ शायद", "पक्का नहीं है", "नॉट श्योर", "ठीक है, देखता हूँ", "தெரியவில்லை", "தெரியல", "சரி, பார்க்கலாம்", "உறுதியாக தெரியவில்லை", "ஆமாம் ஒருவேளை", "theriyala", "ok paakalam"]
+AGAINST = ["not good", "that isn't right", "this isn't correct", "not perfect", "don't confirm", "do not confirm it", "never ok", "confirm mat karo", "ok don't come", "do not come", "mat aana", "मत आना", "சரியில்லை", "வராதீங்க"]
+CLEAR = ["sure", "yes sure", "ok sure", "yes", "yes I'm sure", "correct", "done", "confirmed", "yes, don't be late", "haan pakka", "theek hai", "हाँ जी", "ठीक है", "ஆமாம்", "சரி", "sari"]
+
+
+@pytest.mark.parametrize("words", DOUBTS + AGAINST)
+def test_a_doubt_never_books_anything(words):
+    chat, _ = start(parcel())
+    assert "Is this correct?" in say(chat, "tomorrow evening")
+    answer = say(chat, words)
+    assert tms.writes == [] and app.load_chat(chat)[0]["stage"] != "done"
+    if words in DOUBTS:                                          # we ask once more, with the same slot
+        assert " 29 " in answer and answer.count("?") == 1
+        say(chat, "yes")
+        assert [w["action"] for w in tms.writes] == ["reattempt"] and tms.writes[0]["slot"] == "evening"
+
+
+@pytest.mark.parametrize("words", DOUBTS + AGAINST)
+def test_a_doubt_on_the_call_confirms_nothing(words):
+    awb, chat = ringing()
+    call(chat, "answer")
+    answer = call(chat, "said", words)
+    assert not answer["over"] and plan(awb) == ("2026-12-29", "morning", "planned") and "Thank you" not in answer["say"]
+    assert call(chat, "said", "Wednesday evening")["over"] is False and call(chat, "said", "yes")["over"]        # and the call goes on
+    assert plan(awb) == ("2026-12-30", "evening", "confirmed")
+
+
+def test_ak_not_sure_call_word_for_word():
+    awb, chat = ringing()
+    assert "Will you be there?" in call(chat, "answer")["say"]
+    assert call(chat, "said", "not sure") == {"say": "That's okay. I need a clear yes, or another day and time. Will you be there?", "voice": "en-IN", "over": False}
+    assert call(chat, "said", "sure")["over"] and plan(awb)[2] == "confirmed"
+
+
+@pytest.mark.parametrize("words", CLEAR)
+def test_a_clear_yes_is_still_a_yes(words):
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening", words)
+    assert [w["action"] for w in tms.writes] == ["reattempt"]
+    awb, chat = ringing()
+    call(chat, "answer")
+    assert call(chat, "said", words)["over"] and plan(awb)[2] == "confirmed"
+
+
+def test_a_doubt_writes_no_address_no_return_and_keeps_no_far_slot(monkeypatch):
+    chat, _ = start(parcel("A1", "ADDRESS_ISSUE", "Pincode mismatch"))
+    assert "Is this correct?" in say(chat, "22, MG Road, near SBI Bank, Bengaluru 560001")
+    say(chat, "not sure")
+    chat, _ = start(parcel("A2"))
+    say(chat, "cancel it")
+    say(chat, "maybe")
+    chat, _ = start(parcel("A3"))
+    assert "keep this slot" in say(chat, "Saturday evening")
+    say(chat, "not sure")
+    assert tms.writes == [] and app.rows("SELECT * FROM kept_slots") == []
+
+
+def test_a_doubt_with_a_wish_is_read_back_first(monkeypatch):
+    chat, _ = start(parcel())
+    assert "Wednesday 30 Dec, evening" in say(chat, "not sure, maybe wednesday evening") and tms.writes == []
+    assert "Tuesday 29 Dec, morning" in say(chat, "not sure about the evening, make it tomorrow morning") and tms.writes == []
+
+
+def test_the_ai_cannot_turn_a_doubt_into_a_yes(monkeypatch):
+    ai_answers(monkeypatch, answer="yes", wants=["delivery"])
+    awb, chat = ringing()
+    call(chat, "answer")
+    for words in ("honestly not sure if somebody will be around", "umm maybe someone from my family", "yaar abhi to pata nahi kaun hoga"):
+        assert not call(chat, "said", words)["over"] and plan(awb)[2] == "planned"
+    monkeypatch.setattr(app, "OPENROUTER_API_KEY", "")
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening")
+    ai_answers(monkeypatch, answer="yes")
+    say(chat, "looks okay I guess but not sure honestly", "that isn't really right I feel")
+    assert tms.writes == []
+    say(chat, "yep that is what I meant")
+    assert [w["action"] for w in tms.writes] == ["reattempt"]
+
+
+def test_doubts_four_times_go_to_a_person():
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening", "not sure", "maybe", "I don't know")
+    assert "our team" in say(chat, "not sure") and tms.writes == []
+
+
+def test_a_question_after_the_booking_changes_nothing():
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening", "yes", "not sure")
+    assert len(tms.writes) == 1 and app.load_chat(chat)[0]["stage"] == "done"
+
+
 # -- FIX-14: a day that the TMS doesn't take yet, and the closest free slot ----------------------
 
 SUNDAY = datetime(2026, 12, 27, 10, 0, tzinfo=app.IST)
