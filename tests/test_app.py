@@ -1866,3 +1866,31 @@ def test_no_and_no_again_doesnt_go_in_circles():
     say(chat, "I want it")
     replies = [say(chat, "no") for _ in range(4)]
     assert len(set(replies)) >= 3 and "team" in replies[-1], replies
+
+
+# -- FIX-20: a question is no yes ---------------------------------------------------
+
+@pytest.mark.parametrize("lang, text, answer", [
+    ("en", "will you come at 5?", "exact hour"), ("en", "ok, will you come at 9 sharp or later?", "exact hour"), ("en", "will you come tomorrow", "planned for Tuesday 29 Dec"), ("en", "do you come at home?", "planned for"),
+    ("hinglish", "kya aap delivery karne aaoge", "Kya aap wahan honge"), ("hi", "क्या आप घर आएंगे", "क्या आप वहाँ होंगे"), ("ta", "வீட்டுக்கு வருவீங்களா", "நீங்கள் அங்கே")])
+def test_a_question_about_the_visit_does_not_confirm_it(lang, text, answer):
+    awb, chat = ringing({"hinglish": "hi"}.get(lang, lang))
+    reply = "\n".join(app.customer_says(chat, text))
+    assert answer in reply and app.visit_of(awb)["status"] == "planned", reply
+    assert app.customer_says(chat, "yes") and app.visit_of(awb)["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("text", ["will be there", "yes, will you call me?", "please come", "deliver it", "will take it", "can come", "haan aa jao", "हाँ आ जाइए", "ஆமா வாங்க", "ok sir",
+                                  "I will be there", "I'll be home", "I am available", "my mother will be at home", "main ghar pe rahunga", "ghar par hi hoon", "मैं घर पर रहूँगी", "நான் வீட்டில் இருப்பேன்"])
+def test_an_agreement_confirms_the_visit(text):
+    awb, chat = ringing("en")
+    app.customer_says(chat, text)
+    assert app.visit_of(awb)["status"] == "confirmed", text
+
+
+@pytest.mark.parametrize("text", ["I will not be there", "I won't be home", "maybe I will be there", "I will be there only after 8", "I will be home but not in the morning", "I am at home now", "will I be there?",
+                                  "main ghar pe nahi rahunga", "मैं घर पर नहीं रहूँगा", "நான் வீட்டில் இருக்க மாட்டேன்", "not sure if I will be home", "if I am at home"])
+def test_no_agreement_with_a_not_or_a_condition(text):
+    awb, chat = ringing("en")
+    app.customer_says(chat, text)
+    assert app.visit_of(awb)["status"] == "planned", text

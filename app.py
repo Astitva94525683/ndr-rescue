@@ -491,6 +491,13 @@ CANT_COME = any_of(r"re-?schedule\w*|postpone\w*|(?:some |any )?other (?:day|tim
                    r"wo ?n'?t be (?:there|home|at home|available|free)|out of (?:town|station)|travelling|traveling|busy|(?:kisi )?(?:aur|doosre|dusre) (?:din|time|samay)|ghar (?:pe|par) nah?i+n?|"
                    r"nah?i+n? (?:rahunga|rahungi|hounga|houngi|milunga|milungi|aa(?:unga|ungi))|(?:किसी )?(?:और|दूसरे) (?:दिन|समय|टाइम)|घर (?:पर|पे) नहीं|नहीं (?:रहूंगा|रहूँगा|रहूंगी|रहूँगी|होऊंगा|मिलूंगा|मिलूंगी)|"
                    r"बाहर|बिज़ी|बिजी|रीशेड्यूल|வேறு (?:நாள்|நேரம்)|வேற (?:நாள்|நேரம்)|இருக்க ?மாட்டேன்|வீட்டில் இல்லை|முடியாது|வெளியூர்|பிஸி|vera (?:naal|neram)|irukka ?maatt?en")
+# FIX-21: "I will be there" to "Will you be there?" got "I didn't understand that", because the lists only knew yes words
+WILL_BE_THERE = any_of(r"(?:i|we|someone|somebody|my \w+)(?: will be|'ll be|'m| am| are| is) (?:there|here|home|at home|in the house|available|around|free|present)|will be (?:there|here|home|at home|available|around|present)|available|"
+                       r"(?:i |we )?(?:will|can|'ll) (?:take|receive|collect|accept) (?:it|the parcel|the order)|"
+                       r"(?:ghar (?:pe|par|mein) |ghar |wahan |yahin |yahan )?(?:hi )?(?:rahunga|rahungi|rahenge|hounga|houngi|milunga|milungi|milenge)|ghar (?:pe|par) (?:hi )?(?:hoon|hu|hun|hain|honge)|le (?:lunga|lungi|lenge)|"
+                       r"(?:रहूंगा|रहूँगा|रहूंगी|रहूँगी|रहेंगे|मिलूंगा|मिलूँगा|मिलूंगी|मिलूँगी|मिलेंगे)|घर (?:पर|पे) (?:ही )?(?:हूँ|हूं|हैं)|ले (?:लूंगा|लूँगा|लूंगी|लूँगी|लेंगे)|"
+                       r"இருப்பேன்|இருப்போம்|இருக்கிறேன்|இருக்கேன்|வாங்கிக்கிறேன்|வாங்கிக்கொள்கிறேன்")
+WITH_A_CONDITION = re.compile(any_of(r"but|only|except|until|till|after|before|now|today|if|unless|lekin|magar|bas|sirf|abhi|agar|baad|pehle|लेकिन|मगर|सिर्फ|अभी|अगर|बाद|पहले|ஆனா|மட்டும்|இப்போ|பிறகு|முன்").pattern + r"|\d", re.I)
 # FIX-16: on a test call "not sure" booked the delivery: the rules found "sure" (yes) and skipped "not" as a small word.
 # UNSURE: the customer doesn't know yet. NOT_YES: a yes word with a "not" in front ("isn't correct") or behind it. NOT_COME: "don't come".
 # read_message() uses them only to take a yes away. They never add one, so all other messages are read as before.
@@ -856,7 +863,12 @@ def date_question(text):
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
          "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
          "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False, "unsure": False,
-         "other_time": False, "other_day": False, "same_day": False, "also": [], "hour": False}
+         "other_time": False, "other_day": False, "same_day": False, "also": [], "hour": False, "asking": False}
+
+
+# FIX-20: "Will you come at 5?" before a delivery was read as "come", so the visit was confirmed. It is a question, no yes
+ASKING = re.compile(r"\?\W*$|^\W*(?:(?:ok(?:ay)?|so|and|but|hi|hello|hey|sir|bhaiya|bhai)\W+)*(?:will|would|do|does|are|is|can|could|when|what|which|why|how|who|where|at what)\b(?! (?:be|come|deliver|do|take|accept|pay|receive|collect|wait|not)\b)"
+                    r"|^\W*kya\b|\bkya\W*$|^\W*क्या(?![\u0900-\u097F])|(?<![\u0900-\u097F])क्या\W*$|(?:ங்களா|வாரா|வாங்களா|வீங்களா|முடியுமா)\W*$", re.I)
 
 
 def read_rules(text):
@@ -912,6 +924,9 @@ def read_rules(text):
             marked = pattern.sub(letter, marked)
     slots = in_order(SLOT_WORDS, rest)[0] + [slot_from_clock(int(m.group(1)), m.group(2)) for m in CLOCK.finditer(rest)]
     seen["or_days"], seen["hour"] = either_or(rest), bool(CLOCK.search(rest))
+    seen["asking"] = bool(ASKING.search(text))
+    if seen["asking"] and re.search(r"\bat \d{1,2}\b", rest):
+        seen["hour"] = True                              # "at 5?" without am or pm
     day_words, rest = in_order(DAY_WORDS, rest)
     if "next_week" in day_words and set(day_words) & set(WEEKDAYS):      # "next week Friday" is one day, not two
         day_words = ["next_" + w if w in WEEKDAYS else w for w in day_words if w != "next_week"]
@@ -1161,7 +1176,7 @@ def form_to_seen(form, rules):
             "promise": asks == "discount_or_refund",
             "question": asks if asks in FAQ + ("received", "other") else "",
             "also": [q for q in known if q != asks] if asks in FAQ else [],              # two questions in one message
-            **{k: rules[k] for k in ("not_days", "or_days", "thanks", "other_time", "other_day", "same_day", "hour")}}
+            **{k: rules[k] for k in ("not_days", "or_days", "thanks", "other_time", "other_day", "same_day", "hour", "asking")}}
 
 
 def read_message(text, conv, ship):
@@ -1173,6 +1188,8 @@ def read_message(text, conv, ship):
     language = wish or detect_language(masked, conv["lang"])
     if conv["draft"].get("asked") == "visit" and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
+    elif conv["draft"].get("asked") == "visit" and WILL_BE_THERE.search(masked) and not WITH_A_CONDITION.search(masked) and not any(seen[k] for k in ("asking", "no", "day", "slot", "question")):
+        seen.update(yes=True, sure=True)
     waits_for_yes = conv["draft"].get("asked") == "visit" or conv.get("stage") == "confirm"
     doubt, against = UNSURE.search(masked), NOT_YES.search(masked) or NOT_COME.search(masked)            # FIX-16
     if doubt and not (waits_for_yes and CANT_COME.search(masked)):
@@ -1809,9 +1826,10 @@ def decide(conv, ship, seen, spoken=False):
             add_event(ship["awb"], "note_for_the_driver", "please call before coming")
     # "Will you be there, and is the address right?" (section 11)
     if conv["before"] and d.get("asked") == "visit" and not changed and not seen["address"]:
-        if seen["yes"] or (seen["delivery"] and not seen["no"] and not seen["slot"]):
+        only_asking = seen["asking"] and (seen["hour"] or not seen["yes"])       # "ok, will you come at 5?"
+        if (seen["yes"] or (seen["delivery"] and not seen["no"] and not seen["slot"])) and not only_asking:
             return confirm_visit(conv, ship)
-        if seen["slot"] and not seen["no"]:            # "Can you come after 6 PM?" for a planned evening is a question, no yes
+        if (seen["yes"] or seen["slot"] or seen["delivery"]) and not seen["no"]:            # "Can you come after 6 PM?" for a planned evening is a question, no yes
             return answer + ([say("faq_clock")] if seen["hour"] else []) + open_question(conv, ship, spoken)
         if seen["no"]:
             d.update(unavailable=True, asked="day_slot")
