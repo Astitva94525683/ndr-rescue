@@ -520,7 +520,7 @@ def test_after_a_failure_the_pilot_chat_takes_over(monkeypatch):
     app.work_on_visits()
     app.customer_says(app.visit_of(awb)["conversation_id"], "yes")
     parcel("NEW1", reason="ADDRESS_ISSUE")
-    monkeypatch.setattr(app, "new_test_parcel", lambda reason, language, name: app.open_chat_once(
+    monkeypatch.setattr(app, "new_test_parcel", lambda reason, language, name, city: app.open_chat_once(
         app.save_shipment(tms.ndrs["NEW1"], app.tenant_for("k"))["awb"]))
     chat = app.visit_result(awb, False, "ADDRESS_ISSUE")
     assert plan(awb)[2] == "failed" and app.load_chat(chat)[1]["awb"] == "NEW1"
@@ -1461,6 +1461,84 @@ def test_screens():
 
     values = {m.label: m.value for m in page.metric}
     assert values["Contacted"] == "1" and values["Rescued"] == "100%"
+
+
+WHO = ("name", "city", "pincode", "line1", "lang", "brand", "item", "cod_amount")
+
+
+def test_the_made_up_customers_cover_every_problem_in_every_language():
+    assert {(c["reason"], c["lang"]) for c in app.CUSTOMERS} == {(r, l) for r in app.REASON for l in ("en", "hi", "ta")} and len({c["name"] for c in app.CUSTOMERS}) == len(app.CUSTOMERS) == 15
+
+
+@pytest.mark.parametrize("who", app.CUSTOMERS, ids=lambda c: c["name"])
+def test_a_customer_is_the_same_person_in_both_parts(who):
+    failed = app.load_chat(app.new_test_parcel(who["reason"], who["lang"], who["name"], who["city"]))[1]
+    planned = app.row("SELECT * FROM shipments WHERE awb=?", app.plan_sample_visit(customer=who))
+    assert [failed[k] for k in WHO] == [planned[k] for k in WHO] and (failed["name"], failed["city"], failed["lang"], failed["reason"]) == tuple(who[k] for k in ("name", "city", "lang", "reason"))
+
+
+def click(page, label):
+    next(b for b in page.button if b.label == label).click().run()
+    assert not page.exception, page.exception
+
+
+def test_the_customer_is_picked_once_for_both_parts():
+    from streamlit.testing.v1 import AppTest
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
+    html = lambda: "".join(x.proto.body for x in page.get("html"))
+    assert page.session_state["customer"] == 0 and "Rahul Menon" in html() and len(page.selectbox) == 1
+    page.selectbox[0].set_value(3).run()
+    page.selectbox[0].set_value(6).run()                         # change your mind: the second choice counts too
+    assert "Amit Verma" in html() and "108, Civil Lines, Jaipur 302021" in html() and "Rahul Menon" not in html()
+    click(page, "Start the chat")
+    shipment = lambda: app.load_chat(*[page.query_params["chat"]] if isinstance(page.query_params["chat"], str) else page.query_params["chat"])[1]
+    first = shipment()
+    assert (first["name"], first["reason"], first["lang"], first["city"]) == ("Amit Verma", "ADDRESS_ISSUE", "hi", "Jaipur")
+    click(page, "Back to the start page")
+    assert page.selectbox[0].value == 6 and "chat" not in page.query_params
+    click(page, "Get the first message")                         # no second choice
+    second = shipment()
+    assert second["tenant_id"] == app.SAMPLE and [first[k] for k in WHO] == [second[k] for k in WHO]
+
+
+@pytest.mark.parametrize("saved, number", [("7", 7), ("14", 14), ("15", 0), ("-1", 0), ("abc", 0), ("", 0), ("٣", 0)])
+def test_the_customer_is_still_there_after_a_reload(saved, number):
+    from streamlit.testing.v1 import AppTest
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20)
+    page.query_params["customer"] = saved
+    page.run()
+    assert not page.exception and page.session_state["customer"] == number
+
+
+def test_who_opens_a_chat_by_its_link_sees_no_way_to_the_start_page():
+    from streamlit.testing.v1 import AppTest
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20)
+    page.query_params["chat"] = start(parcel())[0]
+    page.run()
+    assert not page.exception and not page.button
+
+
+def test_the_desk_sees_and_finds_the_customer_in_every_list():
+    from streamlit.testing.v1 import AppTest
+    pooja = next(c for c in app.CUSTOMERS if c["name"] == "Pooja Sharma")
+    chat = app.new_test_parcel(pooja["reason"], pooja["lang"], pooja["name"], pooja["city"])
+    app.customer_says(chat, "कल शाम")
+    app.customer_says(chat, "हाँ")
+    app.plan_sample_visit(customer=pooja)
+    start(parcel())
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
+    page.text_input[0].set_value("pw")
+    page.button[-1].click().run()
+    lists = {tuple(d.value.columns[1:3]) if d.value.columns[0] == "AWB" else tuple(d.value.columns[2:4]): d.value for d in page.dataframe if "AWB" in d.value.columns or "awb" in d.value.columns}
+    assert set(lists) == {("Customer", "City"), ("customer", "city")} and len([d for d in page.dataframe if "AWB" in d.value.columns]) == 2
+    assert list(lists["customer", "city"].iloc[0][["customer", "city", "action"]]) == ["Pooja Sharma", "Lucknow", "reattempt"]
+    live = lambda: next(d.value for d in page.dataframe if "Failed at" in d.value.columns)
+    assert sorted(live()["Customer"]) == ["Kavya Rao", "Pooja Sharma"]
+    search = next(x for x in page.text_input if "Customer" in x.label)
+    search.set_value(" pooja ").run()
+    assert list(live()["Customer"]) == ["Pooja Sharma"]
+    search.set_value("a1").run()
+    assert list(live()["AWB"]) == ["A1"] and not page.exception
 
 
 def test_a_customer_cannot_put_code_on_the_screen():

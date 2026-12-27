@@ -61,6 +61,24 @@ def pincode(pincode: str):
     return {"pincode": pincode, "valid": valid, "serviceable": valid and pincode not in state.not_served}
 
 
+SANDBOX_PINS = {"Bengaluru": "560021", "Chennai": "600021", "Coimbatore": "641021", "Delhi": "110021", "Hyderabad": "500021", "Jaipur": "302021",
+                "Lucknow": "226021", "Mumbai": "400021", "Patna": "800021", "Pune": "411021"}
+
+
+@server.post("/v1/sandbox/ndr")
+async def sandbox(request: Request):
+    """Like the practice TMS on 27 December: every test parcel has the same order and street. A city that it doesn't know becomes Mumbai 400013."""
+    body, awb = await request.json(), f"SBX{len(state.ndrs):05d}"
+    known = body.get("city") in SANDBOX_PINS
+    state.ndrs[awb] = {
+        "awb": awb, "ndr_id": "N" + awb, "brand": "Wakefit", "reason_code": body["reason_code"], "courier_remark": "Phone switched off, no answer at door", "attempt_no": 2,
+        "attempted_at": f"{state.today}T02:00:00Z", "payment_mode": "COD", "cod_amount": 399,
+        "customer": {"name": body["customer_name"], "phone": "9000000000", "preferred_language": body["language"]},
+        "address": {"line1": "108, Civil Lines", "city": body["city"] if known else "Mumbai", "pincode": SANDBOX_PINS[body["city"]] if known else "400013"},
+        "items": [{"sku": "SKU8413", "name": "Kurta", "qty": 1}]}
+    return JSONResponse(state.ndrs[awb], 201)
+
+
 @server.post("/v1/shipments/{awb}/{action}")
 async def write(awb: str, action: str, request: Request, idempotency_key: str = Header(default="")):
     if awb not in state.ndrs:
