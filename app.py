@@ -561,7 +561,8 @@ WORDS = {   # what the customer says -> what it means
     "delivery": any_of(r"(?:i )?want it|deliver(?: it| again| karo| kar do| kardo)?|re-?deliver|send (?:it|again)|come(?: again)?|re-?attempt|chah?iye|chahie|bhej ?(?:do|dena|dijiye|na)|"
                        r"aa ?ja(?:o|na|iye|yiye)|aa jaana|aana|le aa(?:o|na)|de (?:do|dena|jao|jana)|चाहिए|आ (?:जाइए|जाओ|जाना|सकते)|आइए|आना|भेज (?:दीजिए|दो|दें|देना)|भेजिए|दे (?:दीजिए|दो|देना|जाइए)|"
                        r"வேண்டும்|வேணும்|வாருங்கள்|வாங்க|வரலாம்|அனுப்புங்கள்|அனுப்புங்க|கொடுங்கள்|கொண்டு வாருங்கள்|venum|vaa?nga|vara?laam|anuppunga|kudunga"),
-    "human": any_of(r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|agent|manager|supervisor|complaint|"
+    "human": any_of(r"(?:already|have|had|i|we) paid(?: (?!when|if|later)\w+){0,4}|(?:payment|pay|paisa|paise) (?:kar|de|bhej) (?:diy?a|chuka|chuki)(?: hai| hoon| hu)?|(?:भुगतान|पेमेंट) (?:कर दिया|हो गया|कर चुका|कर चुकी)(?: है| हूँ| हूं)?|पैसे दे दिए|(?:பணம்|பேமெண்ட்) (?:கட்டிட்டேன்|கட்டியாச்சு|செலுத்திவிட்டேன்|பண்ணிட்டேன்)|"
+                    r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|agent|manager|supervisor|complaint|"
                     r"kisi se baat|insaan se|baat kar(?:ni|na|ao|wao)(?: hai)?|किसी से बात|इंसान से|मैनेजर|शिकायत|बात कर(?:नी|ाओ|ाइए)|மனிதரிடம்|மேனேஜர்|புகார்|யாரிடமாவது பேச|pesanum"),
     "received": any_of(r"already (?:received|got|delivered)(?: it)?|(?:have|i) (?:received|got) (?:it|the (?:order|parcel))|(?:parcel |order )?mil (?:gaya|chuka)(?: hai)?|मिल (?:गया|चुका)|கிடைத்துவிட்டது|கிடைத்தது|வந்துவிட்டது|vandhuduchu"),
     "abusive": any_of(r"idiots?|stupid|useless|worst(?: company| service)?|go to hell|bloody|f+u+c+k\w*|shit|bastards?|bullshit|nonsense|bekaa?r|bakwaa?s|paa?gal|gadh?[ae]|kamin[ae]|chutiy\w*|saal[ae]|haraa?mi|bhenchod|madarchod|"
@@ -633,7 +634,7 @@ ORDER_QUESTIONS = {
                       r"kab aa(?:ye|ya|e) (?:the|tha)|(?:delivery |deliver )?ky(?:u|o|un|on|oon) nah?i+n? (?:hu[aei]\w*|aaya|aaye|mila|deliver \w+)|"
                       r"कब (?:आए थे|आया था)|(?:डिलीवरी |डिलिवरी )?क्यों नहीं (?:हुई|आया|आए|मिला)|ஏன் (?:டெலிவரி|வரவில்லை|வரல)[\u0B80-\u0BFF ]*|(?:எப்போது|எப்ப) வந்த[\u0B80-\u0BFF]*"),
     "when": any_of(r"(?:when|what time|which day|what day|by when) (?:will|is|does|do|would|are)(?: \w+){0,5} (?:come|coming|arriv\w*|deliver\w*|reach\w*|planned|scheduled)|what(?:'?s| is) (?:the |my )?delivery (?:date|day|time)|delivery (?:date|day|time) kya(?: hai)?|"
-                   r"kab (?:tak )?(?:aa(?:yega|ega|yegi|egi|oge|yenge|enge| rah[aei])|milega|milegi|pahuche?ga|deliver)(?: hoga| hogi| hai| ho)?|kab tak|delivery kab(?: hogi| hai| tak)?|"
+                   r"kab aa rah[aei](?: hai| ho| hain)?|(?:when|what time) (?:are|is) (?:you|it|he|they)(?: \w+)? coming|कब आ रह[ाीे](?: है| हैं| हो)?|kab (?:tak )?(?:aa(?:yega|ega|yegi|egi|oge|yenge|enge| rah[aei])|milega|milegi|pahuche?ga|deliver)(?: hoga| hogi| hai| ho)?|kab tak|delivery kab(?: hogi| hai| tak)?|"
                    r"कब (?:तक )?(?:आएगा|आयेगा|आएगी|आओगे|आएंगे|मिलेगा|मिलेगी|पहुँचेगा|पहुंचेगा)|डिलीवरी कब(?: होगी| है| तक)?|(?:எப்போது|எப்ப) (?:வரும்|வருவீங்க|வருவீர்கள்|கிடைக்கும்)|eppo(?:dhu)? varum"),
     "brand": any_of(r"(?:from )?which (?:website|site|app|shop|store|company|brand|seller|platform|place)(?: \w+){0,6}|where (?:did|do)(?: \w+){0,4} (?:come from|" + _BOUGHT + r")(?: \w+)?(?: from)?|where (?!are you|r u|do you|will you|does the)(?:\w+ ){1,6}from|"
                     r"(?:from )?where (?:from )?(?:(?:i|have|has|had|it|this|is|was|been|the|my|order|parcel|like) ){1,6}(?:ordered|placed|bought|coming|come)(?: from)?|from (?:which|what|where)(?: \w+){0,4}|"
@@ -895,6 +896,19 @@ EVERYDAY = [({**what}, re.compile(r"\W*(?:(?:ok(?:ay)?|so|but|and|sorry|hello|hi
     ({}, r"hi+|hey+|good (?:morning|afternoon|evening|day)|namaste|namaskar|नमस्ते|नमस्कार|வணக்கம்|vanakkam"))]
 
 
+# FIX-23: "Is it confirmed?", "can you confirm?" and "haan boliye" (yes, tell me) have a yes word in them, so they booked the delivery.
+# Like FIX-16 this only takes a yes away and never adds one. "Is fine" and "is correct" are answers, "is it correct" is a question
+YES_IN_A_QUESTION = re.compile(r"^\W*(?:(?:so|and|but|hello|hi|hey|sir|bhaiya|bhai)\W+)*(?:is|are|was|did|do|does|have|has|will|would|can|could|should|what|which|when|why|how|who|where)\b"
+                               r"(?! (?:fine|ok|okay|good|correct|right|perfect|confirmed|confirm|done|sure|be|come|do|take|accept|pay|receive|collect|wait|works?)\b)"
+                               r"|^\W*kya\b|\bkya\W*$|\bhai na+\W*$|^\W*क्या(?![\u0900-\u097F])|(?<![\u0900-\u097F])क्या\W*$|है ना?\W*$|சரியா\W*$", re.I)
+# How people pick up a phone: they are there, but they haven't agreed to anything
+TELL_ME = re.compile(r"\W*(?:(?:yes|yeah|ya|haa?n|haa?n ji|ji|ji haa?n|hello|हाँ|हां|जी|हाँ जी|हां जी|जी हाँ|जी हां|हेलो|हैलो|ஆமா|ஆமாம்|ஹலோ)\W+)*"
+                     r"(?:speaking|(?:please )?tell me|boliye|bolo|bol(?: raha| rahi) (?:hoon|hu|hun)|kahiye|kaho|bataiye|batao|बोलिए|बोलिये|बोलो|बोल रह[ाी] (?:हूँ|हूं)|कहिए|कहिये|बताइए|बताइये|बताओ|சொல்லுங்க(?:ள்)?|பேசுங்க(?:ள்)?|பேசுறேன்)(?:\W+(?:sir|madam|ji|please|जी))*\W*"
+                     r"|\W*(?:(?:yes|yeah|haa?n|ji|हाँ|हां|जी|ஆமா) (?:hello|hallo|हेलो|हैलो|ஹலோ|what)|(?:hello|hallo|हेलो|हैलो|ஹலோ) (?:yes|yeah|haa?n|ji|हाँ|हां|जी|ஆமா))\W*", re.I)
+OUT_THAT_DAY = re.compile(CANT_COME.pattern + "|" + any_of(r"(?:i'?m|i am|i will be|i'll be|we are|we're) (?:out|away|at work|in (?:the )?office|not free)|(?:not|no) free|bahar (?:hoon|hu|hun|hounga|houngi|rahunga|rahungi)|வெளியூர்|வெளியே").pattern, re.I)
+UNTIL_OR_PAST = any_of(r"until|till|til|upto|up to|after|before|from|by|was|were|tak|ke baad|baad|se pehle|tha|thi|the|तक|बाद|पहले|था|थी|थे|வரை|பிறகு|முன்|இருந்த[\u0B80-\u0BFF]*")
+
+
 def everyday(text):
     """What a short everyday message means, or None. {} = a greeting: nothing to answer, but nothing unclear either."""
     return next((what for what, pattern in EVERYDAY if pattern.fullmatch(text)), None)
@@ -993,9 +1007,11 @@ def read_rules(text):
     seen["sure"] = not left and len(days) < 2 and len(slots) < 2 and sum(wants) < 2 and not keep_it and not seen["no"]
     if re.fullmatch(r"\W*(?:no|nahi|nahin|nhi|नहीं|இல்லை|illa|illai)\W*", text.lower()):
         seen["sure"] = True
-    if not any(seen[k] for k in seen if k not in ("no", "thanks", "sure", "asking", "hour")):
-        what = everyday(text)
-        if what is not None:
+    what = everyday(text)
+    if what is not None:                                 # "paise nahi hai abhi": the "abhi" (now) is no day
+        if "no_cash" in what:
+            seen = {**EMPTY, "asking": seen["asking"]}
+        if not any(seen[k] for k in seen if k not in ("no", "thanks", "sure", "asking", "hour")):
             seen.update({"no": False, "thanks": False, **what, "sure": True})
     return seen
 
@@ -1216,6 +1232,8 @@ def read_message(text, conv, ship):
     """One customer message in, one filled form out."""
     clean = text.translate(DIGITS).replace("’", "'").strip()[:1500]
     masked, address = split_address(clean, conv["draft"].get("asked", ""))
+    if TELL_ME.fullmatch(masked):
+        return {**EMPTY, "question": "repeat", "sure": True, "language": detect_language(masked, conv["lang"])}
     seen = read_rules(masked)
     wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
     language = wish or detect_language(masked, conv["lang"])
@@ -1224,11 +1242,16 @@ def read_message(text, conv, ship):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
     elif conv["draft"].get("asked") == "visit" and WILL_BE_THERE.search(masked) and not WITH_A_CONDITION.search(masked) and not any(seen[k] for k in ("asking", "no", "day", "slot", "question")):
         seen.update(yes=True, sure=True)
+    if conv["draft"].get("booked") and conv.get("stage") == "done" and CANT_COME.search(masked) and not seen["day"]:
+        seen.update(other_day=True, sure=True)                           # "I will not be home then": the desk has to change it
+    days = in_order(DAY_WORDS, masked)[0]
+    if len(days) == 1 and seen["day"] == days[0] and not (seen["slot"] or seen["delivery"] or seen["yes"]) and OUT_THAT_DAY.search(masked) and not UNTIL_OR_PAST.search(masked):
+        seen.update(no=True, not_days=days, day="", sure=True)           # "I am out on Monday" names a day, but it is the wrong one
     waits_for_yes = conv["draft"].get("asked") == "visit" or conv.get("stage") == "confirm"
     doubt, against = UNSURE.search(masked), NOT_YES.search(masked) or NOT_COME.search(masked)            # FIX-16
     if doubt and not (waits_for_yes and CANT_COME.search(masked)):
         others = read_rules(UNSURE.sub(" ", masked))
-        if others["sure"] and not any(others[k] for k in others if k not in ("yes", "thanks", "sure")):
+        if others["sure"] and not any(others[k] for k in others if k not in ("yes", "thanks", "sure", "asking")):
             return {**EMPTY, **address, "unsure": True, "language": language}                            # only a doubt, nothing else to read
         seen.update(sure=False, no=seen["no"] and others["no"], address=seen["address"] and others["address"])
     elif against and not doubt and not (seen["stop"] or seen["day"] or seen["slot"]) and (waits_for_yes or NOT_YES.search(masked)):
@@ -1241,6 +1264,14 @@ def read_message(text, conv, ship):
                 language = form["language"]
     if doubt or against:                                                 # whatever the rules or the AI said: this is no yes
         seen.update(yes=False, unsure=bool(doubt), delivery=seen["delivery"] and not waits_for_yes)
+    if seen["yes"] and (YES_IN_A_QUESTION.search(masked) or (seen["asking"] and seen["hour"]) or (masked.rstrip().endswith("?") and not WORDS["yes"].match(masked.strip()))):
+        seen["yes"] = False                                              # FIX-23
+        if seen["asking"] and seen["hour"]:
+            seen["question"] = seen["question"] or "clock"               # "ok, will you come at 5?"
+        elif waits_for_yes:
+            seen.update(unsure=True, delivery=False)
+        elif not seen["question"]:
+            seen["question"] = "when"
     if seen["day"] == "any" and any(seen[k] for k in ("promise", "human", "prepaid", "return", "question")):
         seen["day"] = ""                                                 # "I want my refund as soon as possible" is no wish for a day
     return {**seen, **address, "language": language}
@@ -1864,7 +1895,7 @@ def decide(conv, ship, seen, spoken=False):
         if (seen["yes"] or (seen["delivery"] and not seen["no"] and not seen["slot"])) and not only_asking:
             return confirm_visit(conv, ship)
         if (seen["yes"] or seen["slot"] or seen["delivery"]) and not seen["no"]:            # "Can you come after 6 PM?" for a planned evening is a question, no yes
-            return answer + ([say("faq_clock")] if seen["hour"] else []) + open_question(conv, ship, spoken)
+            return answer + ([say("faq_clock")] if seen["hour"] and seen["question"] != "clock" else []) + open_question(conv, ship, spoken)
         if seen["no"]:
             d.update(unavailable=True, asked="day_slot")
             d.pop("day", None), d.pop("slot", None)

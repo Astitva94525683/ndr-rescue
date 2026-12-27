@@ -1939,3 +1939,55 @@ def test_not_home_after_the_read_back_is_a_no_to_that_day(lang, wish, text, days
     reply = say(set_wish, text)
     assert days in reply.replace("Mon 28, ", "").replace("सोम 28, ", "") and "Tue 29" not in reply and "मंगल 29" not in reply, reply
     assert tms.writes == []
+
+
+# -- FIX-23: a question with a yes word in it is no yes ------------------------------
+
+@pytest.mark.parametrize("lang, wish, text", [
+    *[("en", "tomorrow evening", x) for x in ("is it confirmed?", "is it confirmed", "can you confirm it", "is that correct?", "is everything fine?", "all good?", "ok, will you come at 5?", "yes tell me", "yes speaking", "hello yes")],
+    *[("hinglish", "kal shaam", x) for x in ("haan boliye", "ji haan bataiye", "confirm hai kya", "kya yeh sahi hai", "theek hai na?")], *[("hi", "कल शाम", x) for x in ("हाँ बोलिए", "जी बताइए", "क्या यह सही है?")],
+    *[("ta", "நாளை மாலை", x) for x in ("ஆமா சொல்லுங்க", "சரியா?")]])
+def test_a_question_or_picking_up_books_nothing(monkeypatch, lang, wish, text):
+    for ai in (None, "yes"):                           # also if the AI reads a yes into it
+        if ai:
+            ai_answers(monkeypatch, answer="yes", language=lang)
+        chat, _ = start(parcel("Q1" if ai else "Q0", lang=lang))
+        say(chat, wish)
+        reply = say(chat, text)
+        assert tms.writes == [] and app.load_chat(chat)[0]["stage"] == "confirm", reply
+        chat = ringing({"hinglish": "hi"}.get(lang, lang))[1]
+        app.customer_says(chat, text)
+        assert app.visit_of(app.load_chat(chat)[1]["awb"])["status"] == "planned"
+
+
+@pytest.mark.parametrize("lang, wish, text", [
+    *[("en", "tomorrow evening", x) for x in ("yes", "is correct", "is fine", "it is correct", "yes it is", "ok sir", "sounds good", "confirm", "yes please do it", "done")],
+    *[("hinglish", "kal shaam", x) for x in ("haan", "haan sahi hai", "theek hai", "haan kar do", "ji haan")], *[("hi", "कल शाम", x) for x in ("हाँ", "जी हाँ", "हाँ सही है")], *[("ta", "நாளை மாலை", x) for x in ("ஆமா", "சரி", "சரிதான்")]])
+def test_a_real_yes_still_books(lang, wish, text):
+    chat, _ = start(parcel(lang=lang))
+    say(chat, wish)
+    say(chat, text)
+    assert len(tms.writes) == 1, text
+
+
+@pytest.mark.parametrize("lang, text", [("en", "on Monday I am out"), ("en", "I am busy tomorrow"), ("hinglish", "kal main bahar hoon"), ("hi", "सोमवार को मैं बाहर हूँ"), ("ta", "நாளை நான் வெளியூர்")])
+def test_a_day_on_which_the_customer_is_out_is_not_the_wish(monkeypatch, lang, text):
+    set_today(monkeypatch, SUNDAY_NOON)
+    chat, _ = start(parcel(lang=lang))
+    reply = say(chat, text)
+    assert "28" not in reply and "29" in reply and not app.load_chat(chat)[0]["draft"].get("day"), reply
+    seen = app.read_message("I am out till Monday", {"id": "x", "lang": "en", "draft": {}}, {"name": "", "line1": "", "landmark": "", "pincode": "", "awb": ""})
+    assert "monday" not in seen["not_days"]
+
+
+def test_already_paid_goes_to_a_person():
+    for awb, text in (("P1", "I already paid"), ("P2", "I have paid for this online"), ("P3", "payment kar diya")):
+        chat, _ = start(parcel(awb))
+        say(chat, text)
+        assert app.load_chat(chat)[0]["status"] == "with_team" and tms.writes == []
+
+
+def test_not_home_after_the_booking_goes_to_a_person():
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening", "yes")
+    assert "asking our team to change it" in say(chat, "I will not be home then") and len(tms.writes) == 1
