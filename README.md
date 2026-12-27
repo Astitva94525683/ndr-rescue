@@ -148,7 +148,7 @@ The tests run against `tests/fake_tms.py`, a small copy of the TMS that can fail
 | 300 sample chats on the real practice TMS (`eval_real.py`, Sunday 27 Dec) | 300 of 300 |
 | 44 harder messages written during the build (`data/hard_messages.jsonl`) | 28 of 44 |
 
-On the practice TMS we sent 1,213 requests and 34 of them were answered with a 500. Each was tried again with the same key, and no change was written twice. On a Friday or Saturday about 50 of the 300 chats ask for a day that is a Sunday. There the right result is: say so, offer the closest day, and book that one after the "yes".
+On the practice TMS we sent 1,222 requests and 43 of them were answered with a 500. Each was tried again with the same key, and no change was written twice. On a Friday or Saturday about 50 of the 300 chats ask for a day that is a Sunday. There the right result is: say so, offer the closest day, and book that one after the "yes".
 
 One test plays random customers against a TMS that fails: random words, a random clock. Whatever they write, there must be no crash, no Sunday, no second booking, no message after STOP and no slot over its limit. Before the last version this found five mistakes.
 
