@@ -1278,8 +1278,8 @@ def read_message(text, conv, ship):
     wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
     # FIX-26: an address in Hindi or Tamil was masked before the language was read, and "[ADDRESS]" looked like an English word, so the
     # answer came in English. Now the script of the whole message counts, and for Latin letters only the words that are left
-    script = re.search(r"[\u0900-\u097F\u0B80-\u0BFF]", clean)
-    language = wish or detect_language(clean if script else re.sub(r"\[[A-Z]+\]", " ", masked), conv["lang"])
+    script, words = re.search(r"[\u0900-\u097F\u0B80-\u0BFF]", clean), re.sub(r"\[[A-Z]+\]", " ", masked)
+    language = wish or detect_language(clean if script else words, conv["lang"])
     day_to_confirm = conv.get("stage") == "confirm" and "reattempt" in conv["draft"].get("want", [])
     if (conv["draft"].get("asked") == "visit" or (day_to_confirm and not seen["slot"])) and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
@@ -1303,7 +1303,7 @@ def read_message(text, conv, ship):
         form = ask_ai(hide_known(masked, ship), conv["draft"].get("asked", ""), conv["id"])
         if form:
             seen = form_to_seen(form, seen)
-            if form.get("language") in ("en", "hi", "hinglish", "ta") and re.search(r"[a-z]", masked, re.I) and not wish:
+            if form.get("language") in ("en", "hi", "hinglish", "ta") and re.search(r"[a-z]", words, re.I) and not script and not wish:
                 language = form["language"]
     if doubt or against:                                                 # whatever the rules or the AI said: this is no yes
         seen.update(yes=False, unsure=bool(doubt), delivery=seen["delivery"] and not waits_for_yes)

@@ -2334,6 +2334,14 @@ def test_an_address_does_not_change_the_language(lang, text, words):
     assert words in say(chat, text)
 
 
+def test_an_address_does_not_change_the_language_with_the_ai(monkeypatch):
+    ai_answers(monkeypatch, answer="none", language="en")          # the AI sees only [ADDRESS] and calls that English
+    for i, (lang, text, words) in enumerate([("hi", "मकान नंबर 22, गली 4, मंदिर के पास, 560038. फटाफट सुनिए", "क्या यह सही है"), ("ta", "22, காந்தி தெரு, கோவில் அருகில், 600020. இப்போதைக்கு இதுதான்", "இது சரியா")]):
+        chat, _ = start(parcel(f"A{i}", reason="ADDRESS_ISSUE", remark="Address incomplete", lang=lang))
+        reply = say(chat, text)
+        assert app.load_chat(chat)[0]["lang"] == lang, reply
+
+
 @pytest.mark.parametrize("turns, address", [
     (["change address to 5, Park Street, Kolkata 700016", "no landmark"], "5, Park Street, Kolkata 700016"), (["5, Park Street, 700016", "no landmark"], "5, Park Street, 700016"),
     (["560038", "700016", "5, Park Street", "no landmark"], "5, Park Street, 700016"), (["5, Park Street, 560999", "no landmark"], "5, Park Street, Bengaluru 560999"),
