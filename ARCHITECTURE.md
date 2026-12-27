@@ -168,7 +168,7 @@ sequenceDiagram
 | TMS still down | the change stays in `writes`, the customer is told that it is not saved yet, the worker tries again every 10 seconds |
 | TMS says "too many requests" | wait as long as its Retry-After header says. We also stay below the limit ourselves (28 a minute). Waiting for our turn doesn't count towards the 40 seconds (FIX-12) |
 | AI is down, over its limit or out of credit | the spare model, then the rules alone. The chat goes on |
-| Webhook event lost | the poll brings it, every 5 minutes |
+| Webhook event lost | the poll finds the failure within minutes and writes to the customer. Only failures from after the first poll count, so the old list of a new server gets no messages |
 | Server restarts | chats, drafts, kept slots and waiting writes are in SQLite, nothing lives only in memory |
 | Server was off for days, and a kept slot has passed | the customer gets an apology, the desk gets the chat |
 | A new version is broken | it is tried next to the running one first. If it fails, the old one goes on (`deploy/server.sh`) |

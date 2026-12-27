@@ -2221,3 +2221,51 @@ def test_the_check_of_the_typical_questions(monkeypatch):
     assert english and all("₹" in r["in the AI's words"] or "[" not in r["in the AI's words"] for r in english)
     assert {r["not sent because of"] for r in result} >= {"", "the wrong script", "the AI says that it isn't in our data"}
     assert app.rows("SELECT * FROM messages") == [] and tms.writes == []                                # nobody got a message
+
+
+# -- FIX-24: the webhook lost a failure ----------------------------------------------
+
+def poll(monkeypatch, when="2026-12-28T06:00:00+00:00"):
+    clock = app.datetime.fromisoformat(when).astimezone(app.IST)
+    monkeypatch.setattr(app, "now", lambda: clock)
+    monkeypatch.setattr(app._stop, "wait", lambda s: None)
+    app.sync_ndrs()
+    return {c["awb"] for c in app.rows("SELECT awb FROM conversations")}
+
+
+def test_a_lost_alert_still_brings_a_message(monkeypatch):
+    for i in range(60):                                # more than one page
+        parcel(f"OLD{i}")
+    assert poll(monkeypatch) == set()                  # the old list is only shown in the console
+    tms.ndrs[parcel("NEW", lang="ta")]["attempted_at"] = "2026-12-28T06:02:00Z"
+    assert poll(monkeypatch, "2026-12-28T06:05:00+00:00") == {"NEW"}
+    first = app.row("SELECT text FROM messages")["text"]
+    assert "டெலிவரி" in first and "STOP" in first      # in the customer's language, with the way out
+    app._ready.clear()                                 # a restart on the same database
+    client.post("/api/webhooks/tms/hook", json={"event": "ndr.created", "data": {"awb": "NEW"}})
+    time.sleep(.5)
+    assert poll(monkeypatch, "2026-12-28T06:10:00+00:00") == {"NEW"}
+    assert app.row("SELECT COUNT(*) n FROM conversations")["n"] == 1 and app.row("SELECT COUNT(*) n FROM messages")["n"] == 1
+
+
+def test_an_update_on_a_running_server_writes_to_nobody(monkeypatch):
+    for i in range(5):                                 # the old version loaded this list, and kept no time
+        app.save_shipment(tms.ndrs[parcel(f"OLD{i}")], app.tenant_for(app.TMS_API_KEY))
+    assert poll(monkeypatch) == set() and poll(monkeypatch, "2026-12-28T07:00:00+00:00") == set()
+    tms.ndrs["OLD3"].update(attempt_no=2, attempted_at="2026-12-28T07:30:00Z")
+    assert poll(monkeypatch, "2026-12-28T07:35:00+00:00") == {"OLD3"}          # it failed once more: that is a new failure
+
+
+def test_the_poll_respects_stop_and_the_setting(monkeypatch):
+    chat, _ = start(parcel("S1"))
+    say(chat, "STOP")
+    app.run("UPDATE shipments SET tenant_id=?", app.tenant_for(app.TMS_API_KEY)), app.run("UPDATE opt_outs SET phone_hash=?", app.person_of(app.load_chat(chat)[1]))
+    poll(monkeypatch)
+    for awb, phone in (("S2", "9812345678"), ("S3", "9812345679")):
+        tms.ndrs[parcel(awb, phone=phone)]["attempted_at"] = "2026-12-28T06:02:00Z"
+    poll(monkeypatch, "2026-12-28T06:05:00+00:00")
+    sent = {r["awb"] for r in app.rows("SELECT c.awb FROM messages m JOIN conversations c ON c.id=m.conversation_id")}
+    assert "S2" not in sent and "S3" in sent           # S2 has the number that said STOP
+    monkeypatch.setattr(app, "AUTO_CONTACT", False)
+    tms.ndrs[parcel("S4")]["attempted_at"] = "2026-12-28T06:12:00Z"
+    assert "S4" not in poll(monkeypatch, "2026-12-28T06:15:00+00:00")

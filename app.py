@@ -83,7 +83,7 @@ DB_PATH = os.getenv("DB_PATH", "data/ndr.db")
 REMINDER_MINUTES = float(os.getenv("REMINDER_MINUTES", "30"))
 HANDOVER_MINUTES = float(os.getenv("HANDOVER_MINUTES", "30"))
 POLL_SECONDS = float(os.getenv("POLL_SECONDS", "300"))
-AUTO_CONTACT = int(os.getenv("AUTO_CONTACT", "0"))    # chats to open by itself per poll
+AUTO_CONTACT = os.getenv("AUTO_CONTACT", "1") == "1"  # the poll also writes to customers whose webhook event got lost
 TMS_WAIT_SECONDS = float(os.getenv("TMS_WAIT_SECONDS", "40"))  # longest wait inside one chat reply
 SLOT_LIMIT = int(os.getenv("SLOT_LIMIT", "20"))       # planned deliveries per city, day and slot (our pick)
 KEEP_DAYS = int(os.getenv("KEEP_DAYS", "7"))          # how many days ahead we agree to a delivery (the TMS itself takes only 3)
@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS shipments (     -- one row per failed delivery
     attempt_no INTEGER, attempted_at TEXT, cod_amount REAL, payment_mode TEXT,
     name TEXT, phone TEXT, lang TEXT, line1 TEXT, landmark TEXT, city TEXT, pincode TEXT,
     item TEXT, outcome TEXT, resolved_at TEXT, first_seen TEXT);
+CREATE TABLE IF NOT EXISTS feeds (         -- since when we poll this key. Failures from before are only listed, not contacted
+    tenant_id TEXT PRIMARY KEY, since TEXT);
 CREATE TABLE IF NOT EXISTS conversations ( -- one row per chat
     id TEXT PRIMARY KEY, awb TEXT, lang TEXT, stage TEXT, draft TEXT, status TEXT,
     human INTEGER DEFAULT 0, unclear INTEGER DEFAULT 0, created_at TEXT, waiting_since TEXT,
@@ -3512,21 +3514,25 @@ def open_chat_once(awb):
 
 
 def sync_ndrs():
-    """Read every open NDR, page by page. The webhook sometimes drops events, the poll does not."""
+    """
+    Read every open NDR, page by page. The webhook sometimes drops events, the poll does not.
+    FIX-24: when the webhook lost a failure, the poll listed the parcel in the console, but nobody wrote to the customer.
+    Now the poll opens the chat. The first poll on a new server finds thousands of old failures and must not write to all of
+    them, so only a delivery that failed after our very first poll counts. That time is in the database, so a restart changes nothing.
+    """
     tenant_id, page, count = tenant_for(TMS_API_KEY), 1, 0
+    run("INSERT OR IGNORE INTO feeds VALUES (?,?)", tenant_id, stamp())
+    since = row("SELECT since FROM feeds WHERE tenant_id=?", tenant_id)["since"]
     while page and not _stop.is_set():
         data = tms_for(tenant_id).ndr_page(page)
         for n in items_of(data):
-            save_shipment(n, tenant_id)
+            ship = save_shipment(n, tenant_id)
+            if AUTO_CONTACT and n.get("attempted_at") and ship["attempted_at"] >= since and not ship["outcome"]:
+                open_chat_once(ship["awb"])
             count += 1
         page = data.get("next_page")
         _stop.wait(3)                      # at most 20 pages a minute: the rest of the limit is for chats
     log.info("poll: %s open NDRs", count)
-    new = rows("""SELECT awb FROM shipments s WHERE tenant_id=? AND outcome IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.awb=s.awb)
-                  ORDER BY attempted_at DESC LIMIT ?""", tenant_id, AUTO_CONTACT)
-    for s in new:
-        open_chat_once(s["awb"])
 
 
 def retry_writes():
