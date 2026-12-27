@@ -191,7 +191,8 @@ sequenceDiagram
 - **Real planned deliveries.** Section 11 needs a list of tomorrow's deliveries and a way to move one, both from the TMS team.
 - **Delivery score.** A score per customer from past deliveries. With a good score the driver goes even without an answer, with a bad one the slot is moved. The pilot data has no history per customer, so it can't be built honestly yet. It must not punish somebody for a courier's mistake.
 - **Nearby stops.** A silent customer with a middling score is still visited, if a stop within 500 m to 1 km has confirmed or has a good score. This needs the drivers' routes and the position of each address.
+- **Sign in with Google.** A login per person, with a list of who may come in. Today there is one demo login.
 
 ## With more time
 
-Quiet hours at night, WhatsApp instead of the web chat, delivery results from the TMS to measure re-attempt success, a login per person for the desk.
+Quiet hours at night, WhatsApp instead of the web chat, delivery results from the TMS to measure re-attempt success.

@@ -71,7 +71,9 @@ SPEAK_MODELS = os.getenv("SPEAK_MODELS", "google/gemini-3.8-flash-lite-tts,googl
 SPEAK_VOICE = os.getenv("SPEAK_VOICE", "Kore")
 AI_DAILY_USD = float(os.getenv("AI_DAILY_USD", "0.5"))     # all AI and voice requests of one day together. 0 = no limit
 EVAL_ENDPOINTS = os.getenv("EVAL_ENDPOINTS", "0") == "1"
-OPS_PASSWORD = os.getenv("OPS_PASSWORD", "")          # empty = nobody can log in
+DEMO_USER = os.getenv("DEMO_USER") or "demo"            # one login for the start page and the ops console
+OPS_PASSWORD = os.getenv("OPS_PASSWORD", "")          # its password. Empty = nobody can log in
+REPO_URL = "https://github.com/Astitva94525683/ndr-rescue"
 WEBHOOK_TOKEN = os.getenv("WEBHOOK_TOKEN", "")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "")              # set it to register the webhook
 DB_PATH = os.getenv("DB_PATH", "data/ndr.db")
@@ -225,6 +227,8 @@ def person_of(ship):
     FIX-11: every parcel made with POST /v1/sandbox/ndr carries the same made-up phone number. One STOP
     in a test would silence all later tests, so for these parcels (NDRS...) STOP counts for the parcel.
     """
+    if ship["tenant_id"] == SAMPLE and ship["ndr_id"]:            # a planned delivery for a customer of the TMS list: the same person
+        return person_of(row("SELECT * FROM shipments WHERE awb=?", ship["ndr_id"]))
     made_up = ship["awb"] if (ship["ndr_id"] or "").startswith("NDRS") else ""
     phone = re.sub(r"\D", "", str(ship["phone"]))[-10:]          # +91 98... and 098... are the same person
     return hashlib.sha256(f"{ship['tenant_id']} {phone} {made_up}".encode()).hexdigest()
@@ -2851,35 +2855,24 @@ SAMPLE_PLACES = [("Bengaluru", "560001", "14, Sample Street"), ("Mumbai", "40000
 SAMPLE_ORDERS = [("Plum", "Face wash", 399), ("boAt", "Wireless earbuds", 999), ("Wakefit", "Pillow", 649), ("Bewakoof", "T-shirt", 499)]
 
 
-# The customers on the start page: every problem in every language. Picked once, both parts of the page use the same person.
-# For a test parcel the practice TMS takes only the reason, the language, the name and the city. The order and the street
-# are always the ones below, so the planned delivery gets the same: one customer, one order, on both sides.
-PRACTICE_ORDER, PRACTICE_STREET = ("Wakefit", "Kurta", 399), "108, Civil Lines"
-PRACTICE_PINS = {"Bengaluru": "560021", "Chennai": "600021", "Coimbatore": "641021", "Delhi": "110021", "Hyderabad": "500021",
-                 "Jaipur": "302021", "Lucknow": "226021", "Mumbai": "400021", "Patna": "800021", "Pune": "411021"}
-CUSTOMERS = [{"name": name, "city": city, "lang": lang, "reason": reason} for name, city, lang, reason in [
-    ("Rahul Menon", "Bengaluru", "en", "CUSTOMER_NOT_REACHABLE"), ("Sneha Iyer", "Pune", "en", "ADDRESS_ISSUE"), ("Arjun Rao", "Hyderabad", "en", "FUTURE_DELIVERY_REQUESTED"),
-    ("Nikhil Das", "Delhi", "en", "CUSTOMER_REFUSED"), ("Ritika Bose", "Mumbai", "en", "COD_NOT_READY"),
-    ("Pooja Sharma", "Lucknow", "hi", "CUSTOMER_NOT_REACHABLE"), ("Amit Verma", "Jaipur", "hi", "ADDRESS_ISSUE"), ("Neha Gupta", "Delhi", "hi", "FUTURE_DELIVERY_REQUESTED"),
-    ("Suresh Yadav", "Patna", "hi", "CUSTOMER_REFUSED"), ("Kiran Joshi", "Mumbai", "hi", "COD_NOT_READY"),
-    ("Karthik Velu", "Chennai", "ta", "CUSTOMER_NOT_REACHABLE"), ("Divya Kumar", "Coimbatore", "ta", "ADDRESS_ISSUE"), ("Meena Selvam", "Chennai", "ta", "FUTURE_DELIVERY_REQUESTED"),
-    ("Prakash Murugan", "Coimbatore", "ta", "CUSTOMER_REFUSED"), ("Lakshmi Anand", "Bengaluru", "ta", "COD_NOT_READY")]]
-
-
 def plan_sample_visit(day=None, slot=None, language=None, city=None, customer=None):
-    """Make up one planned delivery. All names, places and numbers are invented. customer = one of CUSTOMERS, else a random person."""
+    """
+    Make up one planned delivery. customer = a parcel of the TMS list: then the person, the order and the address
+    are taken from there, and only the plan is made up. Without it everything is invented.
+    """
     pick = secrets.choice
     language = language or pick(["en", "hi", "ta"])
     place = next((p for p in SAMPLE_PLACES if p[0] == city), None) or pick(SAMPLE_PLACES)
-    (brand, item, amount), name = pick(SAMPLE_ORDERS), pick(SAMPLE_NAMES[language])
+    brand, item, amount = pick(SAMPLE_ORDERS)
+    who = {"brand": brand, "item": item, "cod_amount": amount, "name": pick(SAMPLE_NAMES[language]), "phone": f"90000{secrets.randbelow(100000):05d}",
+           "lang": language, "line1": place[2], "landmark": "", "city": place[0], "pincode": place[1], "ndr_id": None}
     if customer:
-        language, name, (brand, item, amount) = customer["lang"], customer["name"], PRACTICE_ORDER
-        place = (customer["city"], PRACTICE_PINS[customer["city"]], PRACTICE_STREET)
+        who = {k: customer[k] for k in who} | {"ndr_id": customer["awb"]}
+        language = allowed_language(customer["lang"] or "en", customer["brand"])
     day = day or pick([d for d in open_days() if d > now().date()])
     slot, awb = slot or pick(SLOTS), "SAMPLE" + secrets.token_hex(4).upper()
-    run("""INSERT INTO shipments (awb, tenant_id, brand, reason, remark, attempt_no, cod_amount, payment_mode, name, phone, lang, line1, landmark, city, pincode, item, first_seen)
-           VALUES (?,?,?,'BEFORE_DELIVERY','sample data',0,?,'COD',?,?,?,?,'',?,?,?,?)""",
-        awb, SAMPLE, brand, amount, name, f"90000{secrets.randbelow(100000):05d}", language, place[2], place[0], place[1], item, stamp())
+    run(f"""INSERT INTO shipments (awb, tenant_id, reason, remark, attempt_no, payment_mode, first_seen, {", ".join(who)})
+            VALUES (?,?,'BEFORE_DELIVERY','sample data',0,'COD',?{",?" * len(who)})""", awb, SAMPLE, stamp(), *who.values())
     chat_id = secrets.token_urlsafe(12)
     draft = {"want": [], "day": day.isoformat(), "slot": slot, "asked": "visit"}
     run("INSERT INTO conversations (id, awb, lang, stage, draft, status, created_at, waiting_since, before) VALUES (?,?,?,'collect',?,'before',?,?,1)",
@@ -2905,7 +2898,7 @@ def visit_result(awb, delivered, reason="CUSTOMER_NOT_REACHABLE"):
         run("UPDATE visits SET status='delivered' WHERE awb=?", awb)
         add_event(awb, "delivered", "simulated")
         return ""
-    chat_id = "" if has_opted_out(ship) else new_test_parcel(reason, ship["lang"], ship["name"], ship["city"])
+    chat_id = "" if has_opted_out(ship) else new_test_parcel(reason, ship["lang"] or "en", ship["name"], ship["city"])
     run("UPDATE visits SET status='failed' WHERE awb=?", awb)
     add_event(awb, "delivery_failed", f"simulated: {REASON[reason]}. " + ("The after-failure chat is open" if chat_id else "No chat, the customer said STOP"))
     return chat_id
@@ -3268,6 +3261,8 @@ def screens():
     st.set_page_config("NDR Rescue", "📦", layout="wide")
     if "chat" in st.query_params:
         customer_screen(st, st.query_params["chat"])
+    elif not st.session_state.get("inside"):
+        login_screen(st)                     # a customer's chat and call open by their own link, without this login
     elif st.session_state.get("desk"):
         console_screen(st)
     else:
@@ -3298,18 +3293,55 @@ EXAMPLE = [("", "Our courier came to deliver it but could not reach you.\nWhen s
            ("", "Ho gaya. Aapki delivery Monday 28 Dec, shaam ke liye book hai.\nKripya ₹399 ready rakhein.")]
 
 
-def pick_customer(st):
-    """The chosen customer. It stays chosen when the visitor goes to a chat and comes back, also after a reload (?customer=3)."""
+HERO = """<div class="ndr-hero"><h1>Rescue the parcel before it goes back</h1>
+<p>A cash-on-delivery parcel could not be delivered. The agent writes to the customer in English, Hindi, Hinglish or Tamil, fixes the problem, and saves the result in the courier's system.</p></div>"""
+
+
+def example_chat():
+    return f'<div class="ndr-phone">{chat_head("An example chat")}<div class="ndr-chat">{"".join(bubble(text, side) for side, text in EXAMPLE)}</div></div>'
+
+
+def login_screen(st):
+    look(st, "1120px")
+    st.html(top_bar("NDR Rescue", "Chat agent for Dellivery"))
+    left, right = st.columns([6, 5], gap="large", vertical_alignment="center")
+    left.html(HERO)
+    with left.container(border=True, key="card_login"):
+        st.html('<div class="ndr-card"><h3>Log in to the demo</h3><p>One login for the customers and the ops console.</p></div>')
+        with st.form("login", border=False):
+            user, password = st.text_input("User name"), st.text_input("Password", type="password")
+            if st.form_submit_button("Log in", type="primary", width="stretch"):
+                same = lambda typed, right: secrets.compare_digest(typed.strip().encode(), right.encode())
+                if OPS_PASSWORD and same(user.lower(), DEMO_USER.lower()) & same(password, OPS_PASSWORD):
+                    st.session_state.inside = True
+                    st.rerun()
+                time.sleep(1)                # slows down guessing
+                st.error("Wrong user name or password." if OPS_PASSWORD else "No password is set. Put OPS_PASSWORD into the file .env and start the app again.")
+        st.caption(f"Both are in the [README on GitHub]({REPO_URL}#try-it).")
+    right.html(example_chat())
+
+
+def customers():
+    """Every customer of the pilot list, in the order of the TMS. NDRS... are test parcels that somebody made later."""
+    return {s["awb"]: s for s in rows("SELECT * FROM shipments WHERE tenant_id=? AND COALESCE(ndr_id, '') NOT LIKE 'NDRS%' ORDER BY awb", tenant_for(TMS_API_KEY))} if TMS_API_KEY else {}
+
+
+def pick_customer(st, everyone):
+    """The chosen customer. It stays chosen when the visitor goes to a chat and comes back, also after a reload (?customer=...)."""
     memory = st.session_state
-    if "customer_box" not in memory:         # Streamlit forgets a box that was not on the last page, so we keep the number ourselves
-        saved = str(memory.get("customer", st.query_params.get("customer", "")))
-        memory.customer_box = int(saved) if re.fullmatch(r"[0-9]{1,3}", saved) and int(saved) < len(CUSTOMERS) else 0
-    label = lambda i: f"{CUSTOMERS[i]['name']} · {CUSTOMERS[i]['city']} · {LANGUAGE[CUSTOMERS[i]['lang']]} · {REASON[CUSTOMERS[i]['reason']]}"
-    number = st.selectbox("Customer", range(len(CUSTOMERS)), format_func=label, key="customer_box", label_visibility="collapsed")
-    if number != memory.get("customer", number):
-        st.query_params["customer"] = str(number)
-    memory.customer = number
-    return CUSTOMERS[number]
+    if memory.get("customer_box") not in everyone:      # Streamlit forgets a box that was not on the last page, so we keep the parcel ourselves
+        saved = memory.get("customer") or st.query_params.get("customer", "")
+        memory.customer_box = saved if saved in everyone else next(iter(everyone))
+    # No phone number and no street here. The city, the problem and the parcel tell two people with one name apart
+    def label(awb):
+        c = everyone[awb]
+        return " · ".join(x for x in [c["name"], c["city"], c["lang"] and LANGUAGE[c["lang"]], REASON.get(c["reason"], c["reason"]), c["brand"], awb] if x)
+
+    awb = st.selectbox("Customer", list(everyone), format_func=label, key="customer_box", label_visibility="collapsed")
+    if awb != memory.get("customer", awb):
+        st.query_params["customer"] = awb
+    memory.customer = awb
+    return everyone[awb]
 
 
 def open_customer_page(st, chat_id):
@@ -3319,44 +3351,45 @@ def open_customer_page(st, chat_id):
 
 def home_screen(st):
     look(st, "1120px")
-    st.html(top_bar("NDR Rescue", "Chat agent for Dellivery"))
+    head, out = st.columns([6, 1], vertical_alignment="center")
+    head.html(top_bar("NDR Rescue", "Chat agent for Dellivery"))
+    if out.button("Log out", width="stretch"):
+        st.session_state.clear()
+        st.rerun()
     left, right = st.columns([6, 5], gap="large", vertical_alignment="center")
-    left.html("""<div class="ndr-hero"><h1>Rescue the parcel before it goes back</h1>
-<p>A cash-on-delivery parcel could not be delivered. The agent writes to the customer in English, Hindi, Hinglish or Tamil, fixes the problem, and saves the result in the courier's system.</p></div>""")
+    left.html(HERO)
+    right.html(example_chat())
+    everyone, who = customers(), None
     with left.container(border=True, key="card_customer"):
-        st.html('<div class="ndr-card"><h3>Choose a customer <span class="ndr-tag">Sample data</span></h3><p>Pick once, both parts below use the same customer. Type a name, city, language or problem to search. '
-                "This is practice data: please don't type a real address or phone number in the chats.</p></div>")
-        who = pick_customer(st)
-        brand, item, amount = PRACTICE_ORDER
-        st.html('<div class="ndr-facts">' + "".join(f"<div><span>{k}</span><div>{safe(v)}</div></div>" for k, v in {
-            "Order": f"{brand}, {item}, ₹{amount} cash on delivery", "Address": f"{PRACTICE_STREET}, {who['city']} {PRACTICE_PINS[who['city']]}",
-            "Language": LANGUAGE[who["lang"]], "Problem": REASON[who["reason"]]}.items()) + "</div>")
-    right.html(f'<div class="ndr-phone">{chat_head("An example chat")}<div class="ndr-chat">{"".join(bubble(text, side) for side, text in EXAMPLE)}</div></div>')
+        st.html(f'<div class="ndr-card"><h3>Choose a customer <span class="ndr-tag">{len(everyone):,} in the pilot list</span></h3><p>Pick once, both parts below use the same customer. Type a name, city, language, '
+                "problem or brand to search. This is practice data: please don't type a real address or phone number in the chats.</p></div>")
+        if everyone:
+            who = pick_customer(st, everyone)
+            chat = row("SELECT * FROM conversations WHERE awb=? ORDER BY rowid DESC LIMIT 1", who["awb"])
+            stopped = has_opted_out(who)
+            st.html('<div class="ndr-facts">' + "".join(f"<div><span>{k}</span><div>{safe(v)}</div></div>" for k, v in {
+                "Order": f"{who['brand']}, {who['item']}, ₹{who['cod_amount'] or 0:g} cash on delivery", "Courier's note": who["remark"], "Language": LANGUAGE[who["lang"]],
+                "Now": "Said STOP: the agent may not write" if stopped else OUTCOME.get(who["outcome"]) or (STATUS[chat["status"]] if chat else "No chat yet")}.items()) + "</div>")
+        else:
+            st.info("The customers come from the practice TMS. The first time this takes about two minutes." if TMS_API_KEY else "Put TMS_API_KEY into the file .env, then the customers of the practice TMS appear here.")
     first, second, third = st.columns(3, gap="medium")
     with first.container(border=True, key="card_try", height="stretch"):
-        st.html(f'<div class="ndr-card"><h3>After a failed delivery</h3><p>{safe(who["name"])} did not get the parcel. Makes a new test parcel in the practice TMS and opens the chat.</p></div>')
-        if st.button("Start the chat", type="primary", disabled=not TMS_API_KEY, width="stretch"):
-            with st.spinner("Asking the TMS for a test parcel..."):
-                try:
-                    open_customer_page(st, new_test_parcel(who["reason"], who["lang"], who["name"], who["city"]))
-                except TMSError as e:
-                    st.error(f"The practice TMS did not answer ({e}). Please try again in a minute.")
+        st.html(f'<div class="ndr-card"><h3>After a failed delivery</h3><p>{safe(who["name"]) if who else "A customer"} did not get the parcel. Opens the chat for it. The result is saved in the practice TMS.</p></div>')
+        if st.button("Open the chat" if who and chat else "Start the chat", type="primary", disabled=not who or (stopped and not chat), width="stretch"):
+            open_customer_page(st, open_chat_once(who["awb"]))
+        if who and chat:
+            st.caption("Each parcel has one chat, because it may be booked only once. This one was opened before.")
     with second.container(border=True, key="card_before", height="stretch"):
-        st.html(f'<div class="ndr-card"><h3>Before a delivery</h3><p>A made-up parcel for {safe(who["name"])}, planned for the next delivery day. The agent asks first if anyone will be there.</p></div>')
-        if st.button("Get the first message", width="stretch"):
+        st.html(f'<div class="ndr-card"><h3>Before a delivery <span class="ndr-tag">Made-up plan</span></h3><p>The same parcel, as if it were planned for the next delivery day. The agent asks first if {safe(who["name"]) if who else "the customer"} will be there.</p></div>')
+        if st.button("Get the first message", disabled=not who or stopped, width="stretch"):
             awb = plan_sample_visit(min(d for d in open_days() if d > now().date()), customer=who)
             work_on_visit(awb, right_now=True)
             open_customer_page(st, visit_of(awb)["conversation_id"])
     with third.container(border=True, key="card_desk", height="stretch"):
         st.html('<div class="ndr-card"><h3>Ops console</h3><p>For Dellivery\'s desk: every chat, the numbers, and the cases that need a person.</p></div>')
-        with st.form("login", border=False):
-            password = st.text_input("Password", type="password")
-            if st.form_submit_button("Log in", width="stretch"):
-                if OPS_PASSWORD and secrets.compare_digest(password.encode(), OPS_PASSWORD.encode()):
-                    st.session_state.desk = True
-                    st.rerun()
-                time.sleep(1)                # slows down guessing
-                st.error("Wrong password.")
+        if st.button("Open the ops console", width="stretch"):
+            st.session_state.desk = True
+            st.rerun()
 
 
 def new_test_parcel(reason, language, name="Test Customer", city="Mumbai"):
@@ -3376,7 +3409,7 @@ def customer_screen(st, chat_id):
         return
     look(st, "640px")
     if "customer" in st.session_state and st.button("Back to the start page", type="tertiary", icon=":material/arrow_back:"):      # only for who came from there
-        st.query_params.from_dict({"customer": str(st.session_state.customer)})
+        st.query_params.from_dict({"customer": st.session_state.customer})
         st.rerun()
     plan = visit_of(ship["awb"]) if conv["before"] else None
 
@@ -3754,8 +3787,11 @@ else { show("over"); $("state").textContent = "There is no call for you right no
 
 def console_screen(st):
     look(st, "1500px")
-    head, out = st.columns([6, 1], vertical_alignment="center")
+    head, back, out = st.columns([6, 1, 1], vertical_alignment="center")
     head.html(top_bar("NDR desk", "Failed deliveries, live from the courier's system"))
+    if back.button("Start page", width="stretch"):
+        st.session_state.desk = False
+        st.rerun()
     if out.button("Log out", width="stretch"):
         st.session_state.clear()
         st.rerun()

@@ -14,15 +14,18 @@ Built for AccioJob India AI Open, Round 2 (Forward Deployed Engineer, Build).
 | What | Where |
 |---|---|
 | Live link | https://34-14-147-4.sslip.io |
-| Choose a customer | start page, once for both parts. 15 made-up people: every failure reason in English, Hindi and Tamil. Type a name, city, language or problem to search |
-| After a failed delivery | "Start the chat". It makes a fresh test parcel for this customer in the practice TMS |
+| Log in | user name and password in the table below, once for everything |
+| Choose a customer | start page, once for both parts. All 2,000 customers of the pilot list. Type a name, city, language, problem or brand to search |
+| After a failed delivery | "Start the chat". It opens the chat for this customer's parcel, and the result is saved in the practice TMS |
 | Before a delivery | "Get the first message", for the same customer. "Don't answer" jumps to the next step, so you don't have to wait a day |
 | A later day | in any chat, ask for Saturday, "whenever it's free" or a Sunday |
-| Ops console | start page, password in the table below |
+| Ops console | start page, "Open the ops console". No second password |
 
-| Login | Password |
+| User name | Password |
 |---|---|
-| Ops desk | _added on the day of the submission_ |
+| `demo` | _added on the day of the submission_ |
+
+Each parcel has one chat, because a parcel may be booked only once. For a fresh start choose another customer. A customer's own chat and call links, the webhook and the addresses for the automated tests work without this login.
 
 ## Run it on your laptop
 
@@ -116,7 +119,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 414 tests, no internet needed
+pytest -q                                                       # 410 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -152,8 +155,9 @@ git clone https://github.com/Astitva94525683/ndr-rescue && bash ndr-rescue/deplo
 
 ## Known limits
 
-- All customers on the start page have the same order and street (Wakefit, Kurta, ₹399), because the practice TMS gives every test parcel the same. We can set the name, the language, the city and the reason. The city works, but it is not in the TMS docs.
-- Who has the console password can read every chat, so nobody should type a real address or phone number on the live link. The start page says so.
+- Each parcel has one chat. If another visitor has already opened or finished it, you see that chat. The start page shows the state of each customer.
+- The login is public, so everybody who has it can read every chat and use the console. Nobody should type a real address or phone number on the live link. The start page says so.
+- The customers are the 2,000 parcels that the practice TMS gives us. The pilot pack marks them as samples. Still, the list shows no phone number and no street, and the app never calls or messages anybody.
 - The chat is a web page, not WhatsApp.
 - A booked re-attempt counts as "rescued". Whether the parcel was then delivered is not in the TMS docs, so it is not measured.
 - The cost per rescue counts AI calls only (the price that OpenRouter reports for each call), no message fees. For the voice OpenRouter reports no price with the answer, so the app estimates it from the length.
@@ -163,19 +167,20 @@ git clone https://github.com/Astitva94525683/ndr-rescue && bash ndr-rescue/deplo
 - A kept slot is a promise from us, not from the courier. If the TMS refuses it later, we say sorry and the desk takes over. Whether a parcel may wait up to 7 days in the depot is a question for Dellivery.
 - "Next week" means its Monday until the customer names another day.
 - Without a key the call hears only the language of the button.
-- One password for the whole desk.
+- One login for the whole demo, no login per person.
 - The limit of 20 deliveries per city, day and slot (`SLOT_LIMIT`) is our own guess. Dellivery has to give the real number.
 - We assume that the driver leaves at 10 AM, 2 PM and 6 PM.
 - Whether asking before the delivery lowers the failures is an idea to test, not a result.
 
 ## Phase two: not built yet
 
-Two ideas by Astitva for the part before the delivery. Both decide what to do with a customer who doesn't answer.
+The first two are ideas by Astitva for the part before the delivery. Both decide what to do with a customer who doesn't answer.
 
 | Idea | How it would work | What it needs first |
 |---|---|---|
 | **Delivery score** | Like a credit score, made from past deliveries. Good score: the driver goes even without an answer. Bad score: another slot | the delivery history of each customer. It must not punish anybody for a courier's mistake |
 | **Nearby stops** | A silent customer with a middling score is still visited, if a stop within 500 m to 1 km has confirmed or has a good score. The driver is there anyway | the drivers' routes and the position of each address |
+| **Sign in with Google** | A login per person instead of one demo login. The console then knows who took over a chat | a list of the people who may come in. Without it anybody with a Google account could log in |
 
 ## AI usage log
 
@@ -187,7 +192,8 @@ Two ideas by Astitva for the part before the delivery. Both decide what to do wi
 | Making the call work | tested by Astitva, fixed by Claude | Astitva tried it on a real laptop: it didn't hear, Hindi was silent, and "what is today's date" was not understood. Astitva also asked for the language switch and the answers about the order. `FIX-05` to `FIX-08` came from that test |
 | Later days | tested and asked for by Astitva, code by Claude | on the live link Astitva asked for "Saturday or Sunday" and got the same refusal twice. Astitva set the rule: check the day against the limit, agree if there is room, else offer the closest slot. Claude found the way to do it although the TMS takes only 3 days: keep the slot and book it later (`FIX-14`) |
 | "Not sure" is no yes | found by Astitva, fixed by Claude | on a call on the live link "not sure" confirmed the delivery, because the rules saw "sure". Now a separate check takes the yes away from a doubt or a "not", in the chat and in the call, also when the AI said yes (`FIX-16`). All replies in the 300 sample chats stayed the same |
-| One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console. Claude made up the 15 customers and checked what the practice TMS lets us set |
+| One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console |
+| One login, all customers | decided by Astitva, code by Claude | Claude first made 15 made-up customers. Astitva wanted every original customer of the pilot list, behind one demo login, and no second password for the console. Google sign-in was discussed and left for later, because without a list of people anybody could log in |
 | Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |
 | The look of the screens | asked by Astitva, designed by Claude | Astitva wanted it more professional before the final test. Colors are in `.streamlit/config.toml`, the rest is `LOOK` in `app.py`. It was checked with drawn pictures of each page |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |

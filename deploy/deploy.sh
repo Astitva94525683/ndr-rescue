@@ -97,7 +97,7 @@ for i in $(seq 30); do
     if curl -fsS -m 8 "https://$host/api/health" 2>/dev/null | grep -q '"ok":true'; then
       on_server "sudo bash /opt/ndr-rescue/server.sh live $host"
       say "It is online:  https://$host"
-      echo "Password of the ops console: $(on_server 'sudo bash /opt/ndr-rescue/server.sh show OPS_PASSWORD')"
+      echo "Login: demo   Password: $(on_server 'sudo bash /opt/ndr-rescue/server.sh show OPS_PASSWORD')"
       exit 0
     fi
   done

@@ -1427,17 +1427,41 @@ def test_webhook_opens_one_chat():
     assert app.row("SELECT COUNT(*) n FROM conversations WHERE awb='W1'")["n"] == 1
 
 
+def screen(**query):
+    from streamlit.testing.v1 import AppTest
+    page = AppTest.from_string("import app; app.screens()", default_timeout=20)
+    for key, value in query.items():
+        page.query_params[key] = value
+    return page.run()
+
+
+def click(page, label):
+    next(b for b in page.button if b.label == label).click().run()
+    assert not page.exception, page.exception
+
+
+def log_in(page, user="demo", password="pw"):
+    page.text_input[0].set_value(user)
+    page.text_input[1].set_value(password)
+    click(page, "Log in")
+    return page
+
+
+def desk():
+    page = log_in(screen())
+    click(page, "Open the ops console")
+    return page
+
+
+def html(page):
+    return "".join(x.proto.body for x in page.get("html"))
+
+
 def test_screens():
     from streamlit.testing.v1 import AppTest
     chat, _ = start(parcel())
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
-    assert not page.exception
-    page.text_input[0].set_value("wrong")
-    page.button[-1].click().run()
-    assert "desk" not in page.session_state
-    page.text_input[0].set_value("pw")
-    page.button[-1].click().run()
-    assert not page.exception and [m.label for m in page.metric][:3] == ["Failed deliveries", "Contacted", "Resolved"]
+    page = desk()
+    assert [m.label for m in page.metric][:3] == ["Failed deliveries", "Contacted", "Resolved"]
 
     customer = AppTest.from_string("import app; app.screens()", default_timeout=20)
     customer.query_params["chat"] = chat
@@ -1463,51 +1487,132 @@ def test_screens():
     assert values["Contacted"] == "1" and values["Rescued"] == "100%"
 
 
-WHO = ("name", "city", "pincode", "line1", "lang", "brand", "item", "cod_amount")
+WHO = ("name", "phone", "city", "pincode", "line1", "lang", "brand", "item", "cod_amount")
 
 
-def test_the_made_up_customers_cover_every_problem_in_every_language():
-    assert {(c["reason"], c["lang"]) for c in app.CUSTOMERS} == {(r, l) for r in app.REASON for l in ("en", "hi", "ta")} and len({c["name"] for c in app.CUSTOMERS}) == len(app.CUSTOMERS) == 15
+def pilot_list(count=6):
+    """Parcels like the 2,000 that every TMS key gets, and one test parcel (NDRS...) that somebody made later."""
+    who = [("Kavya Sharma", "Mumbai", None, "CUSTOMER_NOT_REACHABLE"), ("Sneha Yadav", "Delhi", "hi", "ADDRESS_ISSUE"), ("Karthik Pillai", "Chennai", "ta", "FUTURE_DELIVERY_REQUESTED"),
+           ("Sneha Yadav", "Pune", "en", "COD_NOT_READY"), ("Imran Nair", "Jaipur", "hi", "CUSTOMER_REFUSED")]
+    for i in range(count):
+        name, city, lang, reason = who[i % len(who)]
+        awb = parcel(f"DLV1FE9{100000 + i}", reason=reason, lang=lang, phone=f"98{i:08d}")
+        tms.ndrs[awb].update(ndr_id=f"NDR1FE9{i:05d}", brand=["Wakefit", "Plum", "boAt"][i % 3], cod_amount=399 + i, courier_remark=f"note {i}")
+        tms.ndrs[awb]["customer"]["name"], tms.ndrs[awb]["address"] = name, {"line1": f"{100 + i}, Civil Lines", "city": city, "pincode": f"{400000 + i}"}
+        app.save_shipment(tms.ndrs[awb], app.tenant_for("test-key"))
+    app.new_test_parcel("ADDRESS_ISSUE", "en", "Somebody Else")
+    return [f"DLV1FE9{100000 + i}" for i in range(count)]
 
 
-@pytest.mark.parametrize("who", app.CUSTOMERS, ids=lambda c: c["name"])
-def test_a_customer_is_the_same_person_in_both_parts(who):
-    failed = app.load_chat(app.new_test_parcel(who["reason"], who["lang"], who["name"], who["city"]))[1]
-    planned = app.row("SELECT * FROM shipments WHERE awb=?", app.plan_sample_visit(customer=who))
-    assert [failed[k] for k in WHO] == [planned[k] for k in WHO] and (failed["name"], failed["city"], failed["lang"], failed["reason"]) == tuple(who[k] for k in ("name", "city", "lang", "reason"))
+@pytest.mark.parametrize("user, password, inside", [("demo", "pw", True), (" Demo ", "pw ", True), ("demo", "wrong", False), ("other", "pw", False), ("", "", False), ("demo", "", False), ("pw", "demo", False), ("डेमो", "pw", False)])
+def test_one_login_for_the_start_page_and_the_console(monkeypatch, user, password, inside):
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    pilot_list()
+    page = screen()
+    assert not page.selectbox and not page.dataframe and "Kavya" not in html(page) and [b.label for b in page.button] == ["Log in"]
+    log_in(page, user, password)
+    assert ("inside" in page.session_state) == bool(page.selectbox) == inside and bool(page.error) != inside
+    if inside:
+        click(page, "Open the ops console")                      # no second password
+        assert page.metric and not page.text_input[0].label == "Password"
+        click(page, "Start page")
+        assert page.selectbox
+        click(page, "Log out")
+        assert not page.selectbox and [b.label for b in page.button] == ["Log in"]
 
 
-def click(page, label):
-    next(b for b in page.button if b.label == label).click().run()
-    assert not page.exception, page.exception
+def test_without_a_password_nobody_gets_in(monkeypatch):
+    monkeypatch.setattr(app, "OPS_PASSWORD", "")
+    page = log_in(screen(), "demo", "")
+    assert "inside" not in page.session_state and "OPS_PASSWORD" in page.error[0].value
+
+
+def test_the_login_does_not_touch_the_customer_the_call_and_the_api():
+    awb, called = ringing()
+    chat, first = start(parcel())
+    assert "Hi Kavya" in first and "tomorrow" in say(chat, "tomorrow evening")                    # AccioJob's test addresses
+    assert client.get("/api/health").json()["ok"] and client.get(f"/call/{called}").status_code == 200 and call(called, "answer")["say"]
+    assert client.post("/api/webhooks/tms/hook", json={"event": "ndr.created", "data": {"awb": "A1"}}).status_code == 200
+    page = screen(chat=chat)
+    assert not page.exception and "Hi Kavya" in html(page) and page.chat_input and "inside" not in page.session_state
+
+
+def test_every_customer_of_the_pilot_list_can_be_picked():
+    awbs = pilot_list(12)
+    page = log_in(screen())
+    box = page.selectbox[0]
+    assert len(box.options) == 12 and list(app.customers()) == awbs and "12 in the pilot list" in html(page)
+    assert box.options[0] == f"Kavya Sharma · Mumbai · Not reachable · Wakefit · {awbs[0]}"
+    assert box.options[1] == f"Sneha Yadav · Delhi · Hindi · Address issue · Plum · {awbs[1]}" and "Not known" in html(page)
+    assert not any(app.customers()[a][k] in " ".join(box.options) + html(page) for a in awbs for k in ("phone", "line1", "pincode"))        # no phone, no street
+    for awb in awbs:
+        page.selectbox[0].set_value(awb).run()
+        who = app.customers()[awb]
+        assert not page.exception and page.session_state["customer"] == awb and f"₹{who['cod_amount']:g}" in html(page) and who["remark"] in html(page)
 
 
 def test_the_customer_is_picked_once_for_both_parts():
-    from streamlit.testing.v1 import AppTest
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
-    html = lambda: "".join(x.proto.body for x in page.get("html"))
-    assert page.session_state["customer"] == 0 and "Rahul Menon" in html() and len(page.selectbox) == 1
-    page.selectbox[0].set_value(3).run()
-    page.selectbox[0].set_value(6).run()                         # change your mind: the second choice counts too
-    assert "Amit Verma" in html() and "108, Civil Lines, Jaipur 302021" in html() and "Rahul Menon" not in html()
+    awbs = pilot_list()
+    page = log_in(screen())
+    page.selectbox[0].set_value(awbs[2]).run()
+    page.selectbox[0].set_value(awbs[1]).run()                   # change your mind: the second choice counts too
+    calls = len(tms.calls)
     click(page, "Start the chat")
-    shipment = lambda: app.load_chat(*[page.query_params["chat"]] if isinstance(page.query_params["chat"], str) else page.query_params["chat"])[1]
-    first = shipment()
-    assert (first["name"], first["reason"], first["lang"], first["city"]) == ("Amit Verma", "ADDRESS_ISSUE", "hi", "Jaipur")
+    opened = lambda: app.load_chat(*[page.query_params["chat"]] if isinstance(page.query_params["chat"], str) else page.query_params["chat"])
+    conv, first = opened()
+    assert first["awb"] == awbs[1] and first["name"] == "Sneha Yadav" and conv["lang"] == "hi" and len(tms.calls) == calls         # the original parcel, no copy
     click(page, "Back to the start page")
-    assert page.selectbox[0].value == 6 and "chat" not in page.query_params
+    assert page.selectbox[0].value == awbs[1] and "chat" not in page.query_params
+    assert "Open the chat" in [b.label for b in page.button]     # one parcel, one chat
     click(page, "Get the first message")                         # no second choice
-    second = shipment()
+    _, second = opened()
     assert second["tenant_id"] == app.SAMPLE and [first[k] for k in WHO] == [second[k] for k in WHO]
+    click(page, "Back to the start page")
+    click(page, "Open the chat")
+    assert opened()[0]["id"] == conv["id"] and app.row("SELECT COUNT(*) n FROM conversations WHERE awb=?", awbs[1])["n"] == 1
 
 
-@pytest.mark.parametrize("saved, number", [("7", 7), ("14", 14), ("15", 0), ("-1", 0), ("abc", 0), ("", 0), ("٣", 0)])
+def test_a_picked_parcel_is_booked_in_the_tms_once():
+    awbs = pilot_list()
+    chat = app.open_chat_once(awbs[0])
+    app.customer_says(chat, "tomorrow evening")
+    app.customer_says(chat, "yes")
+    assert [(w["awb"], w["action"]) for w in tms.writes] == [(awbs[0], "reattempt")]
+    page = log_in(screen(customer=awbs[0]))
+    assert "Delivery booked" in html(page)
+    click(page, "Open the chat")
+    page.chat_input[0].set_value("yes").run()
+    assert not page.exception and len(tms.writes) == 1
+
+
+@pytest.mark.parametrize("first_part", ["failed", "planned"])
+def test_stop_counts_for_both_parts(first_part):
+    awbs = pilot_list()
+    who = app.customers()[awbs[0]]
+    chat = app.open_chat_once(awbs[0]) if first_part == "failed" else app.visit_of(app.plan_sample_visit(customer=who))["conversation_id"]
+    app.customer_says(chat, "STOP")
+    page = log_in(screen(customer=awbs[0]))
+    disabled = {b.label: b.disabled for b in page.button}
+    assert "Said STOP" in html(page) and disabled["Get the first message"] and disabled.get("Start the chat", True)
+    planned = app.plan_sample_visit(customer=who)
+    app.work_on_visit(planned, right_now=True)
+    assert app.rows("SELECT * FROM messages WHERE conversation_id=?", app.visit_of(planned)["conversation_id"]) == []
+    page.selectbox[0].set_value(awbs[1]).run()                   # nobody else is silenced
+    assert not any(b.disabled for b in page.button)
+
+
+@pytest.mark.parametrize("saved, number", [(3, 3), ("nope", 0), ("", 0), ("' OR 1=1", 0)])
 def test_the_customer_is_still_there_after_a_reload(saved, number):
-    from streamlit.testing.v1 import AppTest
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20)
-    page.query_params["customer"] = saved
-    page.run()
-    assert not page.exception and page.session_state["customer"] == number
+    awbs = pilot_list()
+    page = log_in(screen(customer=awbs[saved] if isinstance(saved, int) else saved))
+    assert not page.exception and page.session_state["customer"] == awbs[number]
+
+
+def test_the_start_page_says_so_while_the_list_is_still_loading(monkeypatch):
+    page = log_in(screen())
+    assert not page.exception and "about two minutes" in page.info[0].value and {b.label: b.disabled for b in page.button}["Start the chat"]
+    monkeypatch.setattr(app, "TMS_API_KEY", "")
+    assert "TMS_API_KEY" in log_in(screen()).info[0].value
 
 
 def test_who_opens_a_chat_by_its_link_sees_no_way_to_the_start_page():
@@ -1520,15 +1625,13 @@ def test_who_opens_a_chat_by_its_link_sees_no_way_to_the_start_page():
 
 def test_the_desk_sees_and_finds_the_customer_in_every_list():
     from streamlit.testing.v1 import AppTest
-    pooja = next(c for c in app.CUSTOMERS if c["name"] == "Pooja Sharma")
-    chat = app.new_test_parcel(pooja["reason"], pooja["lang"], pooja["name"], pooja["city"])
+    chat = app.new_test_parcel("CUSTOMER_NOT_REACHABLE", "hi", "Pooja Sharma", "Lucknow")
+    pooja = app.load_chat(chat)[1]
     app.customer_says(chat, "कल शाम")
     app.customer_says(chat, "हाँ")
     app.plan_sample_visit(customer=pooja)
     start(parcel())
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
-    page.text_input[0].set_value("pw")
-    page.button[-1].click().run()
+    page = desk()
     lists = {tuple(d.value.columns[1:3]) if d.value.columns[0] == "AWB" else tuple(d.value.columns[2:4]): d.value for d in page.dataframe if "AWB" in d.value.columns or "awb" in d.value.columns}
     assert set(lists) == {("Customer", "City"), ("customer", "city")} and len([d for d in page.dataframe if "AWB" in d.value.columns]) == 2
     assert list(lists["customer", "city"].iloc[0][["customer", "city", "action"]]) == ["Pooja Sharma", "Lucknow", "reattempt"]
@@ -1557,9 +1660,7 @@ def test_the_desk_books_another_day_over_a_kept_slot(monkeypatch):
     set_today(monkeypatch, SUNDAY)
     chat = pilot()
     ak(chat, "saturday evening", "yes")
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
-    page.text_input[0].set_value("pw")
-    page.button[-1].click().run()
+    page = desk()
     assert "Saturday 2 Jan, evening is kept. The agent books it on Wednesday 30 Dec" in "".join(x.proto.body for x in page.get("html"))
     next(s for s in page.selectbox if s.label == "Day").set_value(date(2026, 12, 29))
     next(b for b in page.button if b.label == "Save to the TMS").click().run()
@@ -1574,9 +1675,7 @@ def test_the_desk_keeps_its_parcel_when_the_list_changes():
     from streamlit.testing.v1 import AppTest
     start(parcel("A1"))
     start(parcel("A2", phone="9812345679"))
-    page = AppTest.from_string("import app; app.screens()", default_timeout=20).run()
-    page.text_input[0].set_value("pw")
-    page.button[-1].click().run()
+    page = desk()
     open_now = lambda: page.session_state["list_awb"]
     before, other = open_now(), {"A1": "A2", "A2": "A1"}[open_now()]
     app.customer_says(app.row("SELECT id FROM conversations WHERE awb=?", other)["id"], "I want to talk to a person")
