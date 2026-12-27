@@ -2342,3 +2342,41 @@ def test_an_address_does_not_change_the_language(lang, text, words):
 def test_the_old_city_is_not_kept_for_a_new_pincode(turns, address):
     chat, _ = start(parcel(reason="ADDRESS_ISSUE", remark="Address incomplete"))
     assert f"New address: {address}\n" in say(chat, *turns)
+
+
+# -- FIX-27: a second insult, and complaints about the product -----------------------
+
+def test_no_argument_after_the_goodbye():
+    chat, _ = start(parcel())
+    assert "end this chat" in say(chat, "you are idiots")
+    assert say(chat, "are you deaf", "liars") == ""
+    assert "Is this correct" in say(chat, "sorry, please come tomorrow evening")       # but the way back is open
+    chat, _ = start(parcel("A2"))
+    say(chat, "you are idiots")
+    say(chat, "agent")
+    assert app.load_chat(chat)[0]["status"] == "with_team"
+
+
+@pytest.mark.parametrize("lang, text", [
+    ("en", "the product was damaged last time, I will not take it"), ("en", "I won't accept the parcel"), ("hinglish", "pichli baar product kharab tha, nahi lunga"),
+    ("hi", "पिछली बार सामान खराब था, नहीं लूँगा"), ("ta", "பொருள் சேதமா இருந்தது, எடுக்க மாட்டேன்")])
+def test_i_will_not_take_it_is_a_return(lang, text):
+    chat, _ = start(parcel(lang=lang))
+    say(chat, text)
+    conv = app.load_chat(chat)[0]
+    assert conv["stage"] == "confirm" and conv["draft"]["want"] == ["rto"] and tms.writes == []      # nothing without a "yes"
+
+
+def test_a_complaint_about_the_product_goes_to_a_person():
+    for i, text in enumerate(["it was damaged", "you sent the wrong item last time", "box khula tha", "सामान खराब था"]):
+        chat, _ = start(parcel(f"P{i}"))
+        say(chat, text)
+        assert app.load_chat(chat)[0]["status"] == "with_team", text
+
+
+@pytest.mark.parametrize("text, wanted", [("I will not take it tomorrow", None), ("please don't take it back", None), ("my phone was broken", None), ("it was damaged last time, but come tomorrow evening", ["reattempt"])])
+def test_what_is_no_return_and_no_complaint(text, wanted):
+    chat, _ = start(parcel())
+    say(chat, text)
+    conv = app.load_chat(chat)[0]
+    assert conv["status"] == "open" and "rto" not in conv["draft"]["want"] and (not wanted or conv["draft"]["want"] == wanted), conv

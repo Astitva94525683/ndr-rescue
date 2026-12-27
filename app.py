@@ -551,7 +551,10 @@ WORDS = {   # what the customer says -> what it means
                    r"(?:மெசேஜ்|செய்தி|மெசேஜ்கள்) (?:அனுப்பாதீர்கள்|அனுப்பாதீங்க|அனுப்ப வேண்டாம்|அனுப்பாதே|பண்ணாதீங்க|பண்ண வேண்டாம்)|நிறுத்துங்கள்|நிறுத்து|ஸ்டாப்"),
     "promise": any_of(r"discounts?|\d+ ?(?:%|percent)(?: off)?|refunds?|cash ?back|free delivery|coupons?|money back|compensation|paise wapas|paisa wapas|sasta|"
                       r"kam (?:karo|kar do|kijiye)|छूट|डिस्काउंट|रिफंड|रिफ़ंड|पैसे वापस|मुआवज़ा|मुफ़्त|தள்ளுபடி|டிஸ்கவுண்ட்|ரீஃபண்ட்|ரீபண்ட்|பணத்தைத் திருப்பி|பணம் திரும்ப|thallupadi"),
-    "return": any_of(r"cancel(?: it| the order| my order| this order| karo| kar do| kardo| kijiye| pannunga| pannidunga)?|return (?:it|this|the (?:order|parcel))|return kar(?: ?do|o)?|"
+    "return": any_of(r"(?:i |we )?(?:(?:will|would|do) not|won ?'?t|don ?'?t|not going to|refuse to)(?: want to| wanna)? (?:take|accept|receive|collect)(?: (?:it|this|the (?:order|parcel|product|delivery|package))(?! (?:back|away))|(?=\s*(?:$|[.,!])))(?: (?:now|anymore|any more|again))?|"
+                     r"(?:mujhe |mai |main |mein |hum )?(?:ye |yeh |isko |ise |parcel |order )?(?:nah?i+n?|nhi) (?:lung[ai]|loong[ai]|lena|leni|lenge)(?: (?:hai|h|mujhe|ab|ye|yeh))*|(?:lena|leni) (?:hi )?(?:nah?i+n?|nhi)(?: (?:hai|h|mujhe|ab))*|"
+                     r"(?:मुझे |मैं |हम )?(?:यह |ये |इसे |पार्सल )?नहीं (?:लूँग[ाी]|लूंग[ाी]|लेना|लेंगे)(?: है)?|(?:लेना|लेनी) (?:ही )?नहीं(?: है)?|(?:எடுக்க|வாங்க|எடுத்துக்க|வாங்கிக்க) ?(?:மாட்டேன்|மாட்டோம்)|"
+                     r"cancel(?: it| the order| my order| this order| karo| kar do| kardo| kijiye| pannunga| pannidunga)?|return (?:it|this|the (?:order|parcel))|return kar(?: ?do|o)?|"
                      r"(?:take|send) (?:it|this) back|do ?n'?o?t (?:want|need) (?:it|this|the \w+)(?: anymore| any more| now)?|not interested|no longer (?:want|need)(?: it)?|"
                      r"nah?i+n? chah?iye(?: ab)?|nhi chah?iye|wapa?s (?:le jao|kar do|karo|bhej do|le lo)|vaapa?s (?:le jao|kar do|karo|bhej do)|"
                      r"नहीं चाहिए|नही चाहिए|वापस (?:ले जाइए|ले जाओ|कर दो|कर दीजिए|भेज दो|भेज दीजिए)|रद्द (?:कीजिए|करो|करें|कर दो|कर दीजिए)|कैंसिल (?:कर दो|करो|कीजिए|कर दीजिए)|"
@@ -574,6 +577,11 @@ WORDS = {   # what the customer says -> what it means
                     r"(?:already|have|had|i|we) paid(?: (?!when|if|later)\w+){0,4}|(?:payment|pay|paisa|paise) (?:kar|de|bhej) (?:diy?a|chuka|chuki)(?: hai| hoon| hu)?|(?:भुगतान|पेमेंट) (?:कर दिया|हो गया|कर चुका|कर चुकी)(?: है| हूँ| हूं)?|पैसे दे दिए|(?:பணம்|பேமெண்ட்) (?:கட்டிட்டேன்|கட்டியாச்சு|செலுத்திவிட்டேன்|பண்ணிட்டேன்)|"
                     r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|agent|manager|supervisor|complaint|"
                     r"kisi se baat|insaan se|baat kar(?:ni|na|ao|wao)(?: hai)?|किसी से बात|इंसान से|मैनेजर|शिकायत|बात कर(?:नी|ाओ|ाइए)|மனிதரிடம்|மேனேஜர்|புகார்|யாரிடமாவது பேச|pesanum"),
+    "complaint": any_of(r"(?:(?:it|this|that|item|product|parcel|order|box|packet|package|packing|one|which)(?: you sent| i got)? )?(?:was |is |came |were |got |very |completely )*(?:damaged?|broken|defective|spoil(?:ed|t)|expired|faulty|torn)(?: (?:last time|before|earlier|item|product|piece))*|"
+                        r"(?:the )?(?:box|parcel|packet|package|seal) (?:was|is) (?:already )?(?:open(?:ed)?|empty|broken|used)|(?:sent |got |received |gave |came )?(?:me |us )?(?:the |a )?wrong (?:item|product|size|colou?r|thing|piece)s?(?: last time)?|(?:sent|got|received|gave) (?:me |us )?(?:the |a )?wrong (?:order|parcel)|(?:bad|poor) quality|fake (?:item|product)?|"
+                        r"(?:product|saman|samaan|maal|parcel|item|packet|box)(?: \w+)? (?:kharab|toot[ai]|tut[ai]|phat[ai]|khul[ai]|galat|nakli)(?: hua| hui)?(?: (?:tha|thi|hai|h|nikla|nikli|aaya|mila))*|(?:kharab|toota|tuta|phata|galat|nakli) (?:product|saman|samaan|maal|item|packet)(?: (?:tha|thi|hai|h|nikla|aaya|mila|bheja|diya))*|"
+                        r"(?:सामान|प्रोडक्ट|पार्सल|माल|डिब्बा|पैकेट)(?: \S+)? (?:खराब|ख़राब|टूटा|फटा|खुला|नकली|गलत)(?: हुआ)?(?: (?:था|है|निकला|आया|मिला))*|(?:खराब|ख़राब|टूटा|फटा|नकली|गलत) (?:सामान|प्रोडक्ट|माल)(?: (?:था|है|निकला|आया|मिला|भेजा))*|"
+                        r"(?:பொருள்|பார்சல்|பெட்டி) (?:சேதம[\u0B80-\u0BFF]*|உடைந்த[\u0B80-\u0BFF]*|உடைஞ்ச[\u0B80-\u0BFF]*|கெட்ட[\u0B80-\u0BFF]*)(?: (?:இருந்த[\u0B80-\u0BFF]*|இருக்கு))?|சேதமான பொருள்"),
     "received": any_of(r"already (?:received|got|delivered)(?: it)?|(?:have|i) (?:received|got) (?:it|the (?:order|parcel))|(?:parcel |order )?mil (?:gaya|chuka)(?: hai)?|मिल (?:गया|चुका)|கிடைத்துவிட்டது|கிடைத்தது|வந்துவிட்டது|vandhuduchu"),
     "abusive": any_of(r"idiots?|stupid|useless|worst(?: company| service)?|go to hell|bloody|f+u+c+k\w*|shit|bastards?|bullshit|nonsense|bekaa?r|bakwaa?s|paa?gal|gadh?[ae]|kamin[ae]|chutiy\w*|saal[ae]|haraa?mi|bhenchod|madarchod|"
                       r"dimaag mat (?:khao|kharab karo)|बेकार|बकवास|पागल|मूर्ख|गधे|साले|हरामी|कमीने|பயனற்றவர்கள்|பயனற்ற|முட்டாள்(?:கள்)?|தொல்லை(?: செய்யாதீர்கள்)?|நாயே|loosu|muttaa?l|poda"),
@@ -964,9 +972,10 @@ def read_rules(text):
             asked.append(name)
     seen["question"] = about_order or seen["question"]
     seen["also"] = [name for name in dict.fromkeys(asked) if name in FAQ and name != seen["question"]]      # "what is it, and how much?" gets both answers
-    keep_it = re.search(r"(?:do ?n'?o?t|mat|na) cancel|cancel (?:mat|na|nahi|nahin|nhi)\b|cancel pannaa?dh?inga|कैंसिल (?:मत|न)|रद्द (?:मत|न)", rest)
+    keep_it = re.search(r"(?:do ?n'?o?t|mat|na) cancel|do ?n'?o?t (?:take|send) (?:it|this|the \w+) back|cancel (?:mat|na|nahi|nahin|nhi)\b|cancel pannaa?dh?inga|कैंसिल (?:मत|न)|रद्द (?:मत|न)", rest)
     for name in ("promise", "received", "human", "not_ordered", "return", "prepaid", "address_ok", "address", "abusive"):
         seen[name] = take(WORDS[name])
+    complaint = not re.search(r"\b(?:phone|mobile|bell|door|gate|lift|car|bike|leg|hand)\b", rest) and take(WORDS["complaint"])
     if seen["not_ordered"]:
         seen["return"] = True
     if keep_it:
@@ -1020,6 +1029,8 @@ def read_rules(text):
 
     for name in ("delivery", "no", "yes", "thanks"):
         seen[name] = take(WORDS[name]) or seen[name]
+    if complaint and not any(seen[k] for k in ("return", "not_ordered", "day", "slot", "delivery", "yes")):
+        seen["human"] = True                             # FIX-27: the product was damaged or wrong. A person gets it
     seen["no"] = seen["no"] or refused
     if seen["no"] and seen["yes"]:           # "theek nahi hai" = not okay
         seen["yes"] = False
@@ -2289,6 +2300,8 @@ def decide(conv, ship, seen, spoken=False):
         return [say("thanks")] if seen["thanks"] or seen["yes"] or seen["no"] else [Answer(say("off_topic"))]
     if greeting or (seen["thanks"] and seen["sure"]):
         return ([say("thanks")] if seen["thanks"] else []) + [ask_again(conv, ship)]
+    if conv["stage"] == "closed":                      # FIX-27: a second insult got "I didn't understand that". We said goodbye, and how to come back
+        return []
     conv["unclear"] += 1
     if conv["unclear"] >= 4:                           # we are going in circles
         return hand_to_team(conv, ship, "the agent did not understand 4 messages in a row")
