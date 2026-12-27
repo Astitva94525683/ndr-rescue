@@ -123,7 +123,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 494 tests, no internet needed
+pytest -q                                                       # 520 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -198,7 +198,7 @@ The first two are ideas by Astitva for the part before the delivery. Both decide
 | "Not sure" is no yes | found by Astitva, fixed by Claude | on a call on the live link "not sure" confirmed the delivery, because the rules saw "sure". Now a separate check takes the yes away from a doubt or a "not", in the chat and in the call, also when the AI said yes (`FIX-16`). All replies in the 300 sample chats stayed the same |
 | A refused day, and "What is the address?" | found by Astitva, fixed by Claude | on a call on the live link Astitva said no to Monday, and Monday was offered again (`FIX-17`). "What is the address?" got "I don't have that detail", although we have it (`FIX-18`). Claude then asked about 40 customer questions in nine situations and four languages, and fixed what sounded wrong |
 | 7 days, not more | rule by Astitva, code by Claude | Astitva wanted the reason for the 7 days in this README. Checking it, Claude found that a kept slot could be moved again and again, so now the 7 days count from the first one (`FIX-19`) |
-| A question is no yes | found and fixed by Claude | while testing the next change, "Will you come at 5?" before a delivery confirmed the visit (`FIX-20`), and "I will be there" was not understood (`FIX-21`). Both are fixed, the 300 sample chats stayed the same |
+| A question is no yes | found and fixed by Claude | while testing the next change, "Will you come at 5?" before a delivery confirmed the visit (`FIX-20`), and "I will be there" was not understood (`FIX-21`). Short messages like "why?", "nobody called me", "I have no cash" or "hi" got "I didn't understand that" (`FIX-22`). All are fixed, and every reply in the 300 sample chats stayed the same |
 | One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console |
 | One login, all customers | decided by Astitva, code by Claude | Claude first made 15 made-up customers. Astitva wanted every original customer of the pilot list, behind one demo login, and no second password for the console. Google sign-in was discussed and left for later, because without a list of people anybody could log in |
 | Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |

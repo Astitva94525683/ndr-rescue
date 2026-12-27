@@ -66,8 +66,8 @@ if __name__ == "__main__":
     count = int(sys.argv[2]) if len(sys.argv) > 2 else len(cases)
     api, tms, right, answers = TestClient(app.api), app.tms_for(app.tenant_for(KEY)), 0, Counter()
     tms.http.event_hooks = {"response": [lambda r: answers.update([r.status_code])]}
-    for number in range(count):
-        case = cases[number * 7 % len(cases)]          # every 7th, so that a short run is a mix too
+    cases = [case for first in range(7) for case in cases[first::7]]                  # every 7th, so that a short run is a mix too
+    for case in cases[:count]:
         try:
             ship, conv, said = play(case, api, tms)
             ok = is_right(case["gold"], ship, conv, said)

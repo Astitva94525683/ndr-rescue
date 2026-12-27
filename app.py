@@ -863,12 +863,41 @@ def date_question(text):
 EMPTY = {"yes": False, "no": False, "day": "", "slot": "", "delivery": False, "address": False, "prepaid": False,
          "return": False, "not_ordered": False, "stop": False, "human": False, "promise": False, "abusive": False, "address_ok": False,
          "thanks": False, "call_first": False, "question": "", "about": [], "not_days": [], "or_days": [], "sure": False, "unsure": False,
-         "other_time": False, "other_day": False, "same_day": False, "also": [], "hour": False, "asking": False}
+         "other_time": False, "other_day": False, "same_day": False, "also": [], "hour": False, "asking": False, "no_cash": False}
 
 
 # FIX-20: "Will you come at 5?" before a delivery was read as "come", so the visit was confirmed. It is a question, no yes
 ASKING = re.compile(r"\?\W*$|^\W*(?:(?:ok(?:ay)?|so|and|but|hi|hello|hey|sir|bhaiya|bhai)\W+)*(?:will|would|do|does|are|is|can|could|when|what|which|why|how|who|where|at what)\b(?! (?:be|come|deliver|do|take|accept|pay|receive|collect|wait|not)\b)"
                     r"|^\W*kya\b|\bkya\W*$|^\W*क्या(?![\u0900-\u097F])|(?<![\u0900-\u097F])क्या\W*$|(?:ங்களா|வாரா|வாங்களா|வீங்களா|முடியுமா)\W*$", re.I)
+
+
+# FIX-22: "why?", "nobody called me", "I have no cash", "did you book it?", "thank you so much" and "hi" got "I didn't understand that".
+# These are whole messages, not words inside a sentence, and they are looked up only if the lists above found nothing. So nothing else reads differently
+_YOU = r"(?:you|he|they|it|the (?:driver|courier|delivery (?:boy|man|guy))|driver|courier)"
+EVERYDAY = [({**what}, re.compile(r"\W*(?:(?:ok(?:ay)?|so|but|and|sorry|hello|hi|hey|please|sir|madam|bhaiya|bhai|to|toh|par|पर|तो|भाई)\W+)*(?:" + any_of(words).pattern + r")(?:\W+(?:please|sir|madam|bhaiya|bhai|ji|yaar|then|now|kya|na|जी|भाई))*\W*", re.I)) for what, words in (
+    ({"question": "attempt"}, r"why(?: not| now)?|how come|why (?:is it |was it )?(?:so )?late|(?:it is |it's |its )?(?:so |very |too )late|(?:no ?one|nobody) (?:came|called|call|contacted)(?: me| to me| here| home)?|" + _YOU + r" (?:never|did ?n'?t|did not) (?:come|came|call|called|reach)(?: me)?|"
+                              r"(?:i )?(?:did ?n'?t|did not|never) (?:get|got|receive|received) (?:any|a|the|your) (?:phone )?call|i was (?:waiting|at home|home|there)(?: (?:the )?(?:whole|all) day| that day)?|i (?:had )?waited(?: for (?:you|him|it))?(?: (?:the )?(?:whole|all) day)?|"
+                              r"ky(?:u|oo|un|oon|on)(?: nah?i+n?)?|koi(?: bhi)?(?: call| phone)? nah?i+n? aa?ya|(?:call|phone) nah?i+n? aa?ya|(?:main |mai )?(?:toh? )?ghar (?:pe|par)(?: hi)? (?:tha|thi)|"
+                              r"क्यों(?: नहीं)?|कोई(?: भी)?(?: फ़ोन| फोन| कॉल)? नहीं आया|(?:फ़ोन|फोन|कॉल) नहीं आया|(?:मैं )?(?:तो )?घर (?:पर|पे)(?: ही)? (?:था|थी)|ஏன்|யாரும் (?:வரல|வரவில்லை|வரலை)|(?:போன்|கால்) (?:வரல|வரவில்லை|வரலை)|(?:நான் )?வீட்டில்(?:தான்)? இருந்தேன்"),
+    ({"question": "when"}, r"when|by when|how long(?: will (?:it|this|you) take)?|how much time(?: will (?:it|this|you) take)?|how many days(?: will (?:it|this|you) take)?|(?:did|have) you book(?:ed)?(?: it| my (?:order|parcel|delivery))?|"
+                           r"is (?:it|my (?:order|parcel|delivery)|the delivery) (?:booked|confirmed|scheduled|fixed|final)|kab|kitna (?:time|samay) lagega|kitne din lagenge|book (?:ho gaya|ho gayi|hua|hui)(?: hai)?|(?:kya )?book (?:ho gaya|hua)(?: hai)?|"
+                           r"कब|कितना (?:समय|टाइम) लगेगा|कितने दिन लगेंगे|(?:क्या )?बुक (?:हो गया|हो गई|हुआ)(?: है)?|எப்ப|எப்போ|எப்போது|(?:எப்ப|எப்போ|எப்போது) வரு[\u0B80-\u0BFF]*|புக் (?:ஆயிடுச்சா|ஆகிவிட்டதா|ஆச்சா|பண்ணிட்டீங்களா)|எவ்வளவு நாள் ஆகும்"),
+    ({"question": "clock"}, r"(?:at |by )?(?:what|which) (?:time|hour)(?: (?:will|do|does|can|are|is) " + _YOU + r"(?: \w+)?)?|(?:aap )?(?:kis|kaun ?s[ae]|kons[ae]) (?:time|samay|waqt)(?: \w+){0,2}|(?:आप )?(?:किस|कौन से|कौन सा) (?:समय|टाइम|वक्त|वक़्त)[\u0900-\u097F ]*|எந்த நேரத்?[\u0B80-\u0BFF]*(?: வரு[\u0B80-\u0BFF]*)?"),
+    ({"question": "item"}, r"(?:what is it|what'?s it|which (?:one|order))|(?:yeh |ye )?kya hai|(?:यह |ये )?क्या है|(?:இது )?என்ன இது"),
+    ({"question": "who"}, r"who|who'?s (?:this|there|that)|kaun|कौन|யாரு|யார்"),
+    ({"question": "handover"}, r"(?:keep|leave|give|put) (?:it|this|the parcel) (?:with|to|at) (?:my |the |our )?(?:neighbou?rs?|guard|watchman|security|reception)(?:'s)?(?: \w+)?"),
+    ({"question": "repeat"}, r"(?:are you|is any ?(?:one|body)|any ?(?:one|body)) (?:still )?there"),
+    ({"question": "days"}, r"can i (?:choose|pick|select|decide) (?:the |a |my |another )?(?:day|date|time|slot)(?: (?:and|or) (?:day|date|time|slot))?"),
+    ({"other_day": True}, r"(?:i want to |can you |can i |could you )?change (?:the |my )?(?:day|date|delivery (?:day|date))|(?:the |my )?(?:day|date) change (?:karo|kar do|karna hai)|(?:din|date) (?:badal|change) (?:do|dijiye|karo|kar do|dena)|later|baad mein|baad me|(?:दिन|तारीख) (?:बदल|चेंज) (?:दो|दीजिए|करो|कर दो)|बाद में|(?:நாள்|நாளை|தேதி|தேதியை) மாத்[\u0B80-\u0BFF]*|அப்புறம்|பிறகு"),
+    ({"no_cash": True}, r"(?:i )?(?:have no|have ?n'?t(?: got)?(?: any)?|do ?n'?t have(?: any| the| enough)?|do not have(?: any| the| enough)?|no|not enough) (?:cash|money)(?: (?:at home|with me|right now|ready|in hand|for it|to pay))*|can i pay later|"
+                        r"(?:mere paas )?(?:abhi )?(?:cash|paise|paisa) (?:nah?i+n?|nhi)(?: hai| hain)?(?: abhi)?|(?:मेरे पास )?(?:अभी )?(?:कैश|पैसे|नकद) नहीं(?: है| हैं)?|(?:என்னிடம் |என்கிட்ட |கையில் )?(?:பணம்|கேஷ்|காசு) (?:இல்லை|இல்ல)"),
+    ({"thanks": True}, r"(?:thanks?(?: you| u)?|thx)(?: (?:so|very) much| a lot)?(?:\W+(?:bye|good ?bye|good night|ok))*|(?:good ?)?bye(?: bye)?|good night|alvida|(?:बहुत )?(?:धन्यवाद|शुक्रिया)|(?:மிக்க |ரொம்ப )?நன்றி|(?:bahut )?(?:dhanya?vaa?d|shukriya)"),
+    ({}, r"hi+|hey+|good (?:morning|afternoon|evening|day)|namaste|namaskar|नमस्ते|नमस्कार|வணக்கம்|vanakkam"))]
+
+
+def everyday(text):
+    """What a short everyday message means, or None. {} = a greeting: nothing to answer, but nothing unclear either."""
+    return next((what for what, pattern in EVERYDAY if pattern.fullmatch(text)), None)
 
 
 def read_rules(text):
@@ -964,6 +993,10 @@ def read_rules(text):
     seen["sure"] = not left and len(days) < 2 and len(slots) < 2 and sum(wants) < 2 and not keep_it and not seen["no"]
     if re.fullmatch(r"\W*(?:no|nahi|nahin|nhi|नहीं|இல்லை|illa|illai)\W*", text.lower()):
         seen["sure"] = True
+    if not any(seen[k] for k in seen if k not in ("no", "thanks", "sure", "asking", "hour")):
+        what = everyday(text)
+        if what is not None:
+            seen.update({"no": False, "thanks": False, **what, "sure": True})
     return seen
 
 
@@ -1186,7 +1219,8 @@ def read_message(text, conv, ship):
     seen = read_rules(masked)
     wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
     language = wish or detect_language(masked, conv["lang"])
-    if conv["draft"].get("asked") == "visit" and not seen["day"] and CANT_COME.search(masked):
+    day_to_confirm = conv.get("stage") == "confirm" and "reattempt" in conv["draft"].get("want", [])
+    if (conv["draft"].get("asked") == "visit" or (day_to_confirm and not seen["slot"])) and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
     elif conv["draft"].get("asked") == "visit" and WILL_BE_THERE.search(masked) and not WITH_A_CONDITION.search(masked) and not any(seen[k] for k in ("asking", "no", "day", "slot", "question")):
         seen.update(yes=True, sure=True)
@@ -1916,8 +1950,16 @@ def decide(conv, ship, seen, spoken=False):
         return [ask_again(conv, ship)]                 # they said the same day again: that is no "yes" yet
     if conv["stage"] == "done" and about_booking and conv["status"] in ("resolved", "kept"):
         return slot_lines(ship, d["booked"], lang)     # "evening?" after the booking: say again what is booked
+    if seen["no_cash"]:
+        online = conv["stage"] == "collect" and not conv["before"] and ship["payment_mode"] == "COD" and "prepaid" in allowed
+        return [say("ask_cod")] if online else [say("faq_amount")] + open_question(conv, ship, spoken)
+    greeting = seen["sure"] and not any(seen[k] for k in ("yes", "no", "thanks", "unsure", "question"))        # "hi", "I was at home": nothing unclear in it
+    if conv["stage"] == "done" and greeting and d.get("booked") and conv["status"] in ("resolved", "kept"):
+        return slot_lines(ship, d["booked"], lang)
     if conv["stage"] == "done":
         return [say("thanks")] if seen["thanks"] or seen["yes"] or seen["no"] else [say("off_topic")]
+    if greeting or (seen["thanks"] and seen["sure"]):
+        return ([say("thanks")] if seen["thanks"] else []) + [ask_again(conv, ship)]
     conv["unclear"] += 1
     if conv["unclear"] >= 4:                           # we are going in circles
         return hand_to_team(conv, ship, "the agent did not understand 4 messages in a row")

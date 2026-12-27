@@ -1894,3 +1894,48 @@ def test_no_agreement_with_a_not_or_a_condition(text):
     awb, chat = ringing("en")
     app.customer_says(chat, text)
     assert app.visit_of(awb)["status"] == "planned", text
+
+
+# -- FIX-22: short everyday messages -----------------------------------------------
+
+@pytest.mark.parametrize("lang, text, answer", [
+    ("en", "why?", "last tried on"), ("en", "Nobody called me", "last tried on"), ("en", "I was waiting the whole day", "last tried on"), ("en", "did you book it?", "courier team"), ("en", "at what time", "exact hour"),
+    ("en", "I have no cash", "pay online instead"), ("en", "Hi", "When should we bring it"), ("en", "good morning", "When should we bring it"), ("en", "thank you so much", "Thank you."), ("en", "later", "When should we bring it"),
+    ("en", "change the date please", "When should we bring it"), ("en", "keep it with my neighbour", "someone else"), ("hinglish", "paise nahi hai", "online pay"), ("hinglish", "koi nahi aaya", "koshish ki thi"),
+    ("hi", "आप किस समय आएंगे?", "सही घंटा"), ("hi", "धन्यवाद", "धन्यवाद।"), ("hi", "फ़ोन नहीं आया", "कोशिश की थी"), ("ta", "பணம் இல்லை", "ஆன்லைனில்"), ("ta", "நன்றி", "நன்றி."), ("ta", "யாரும் வரல", "முயன்றார்")])
+def test_short_everyday_messages_get_an_answer(lang, text, answer):
+    chat, _ = start(parcel(lang=lang))
+    reply = say(chat, text)
+    assert answer in reply and not any(app.TEXT["unclear"][x] in reply for x in app.TEXT["unclear"]), reply
+    assert tms.writes == [] and not app.load_chat(chat)[0]["unclear"]
+
+
+def test_no_cash_where_online_payment_is_not_possible():
+    awb, chat = ringing("en")
+    assert "₹" in "".join(app.customer_says(chat, "I don't have cash")) and app.visit_of(awb)["status"] == "planned"
+    app.run("INSERT INTO brands VALUES ('Plum', 'friendly', 'reattempt,address,rto', 'en')")
+    chat, _ = start(parcel())
+    reply = say(chat, "I have no cash")
+    assert "pay online" not in reply and "₹499" in reply and "When should we bring it" in reply
+
+
+def test_everyday_messages_after_the_booking():
+    chat, _ = start(parcel())
+    say(chat, "tomorrow evening", "yes")
+    assert "booked for Tuesday 29 Dec, evening" in say(chat, "hi") and "booked for Tuesday 29 Dec, evening" in say(chat, "did you book it?")
+    assert "₹499" in say(chat, "I have no cash") and say(chat, "thank you so much") == "Thank you." and len(tms.writes) == 1
+
+
+def test_everyday_messages_are_only_whole_messages():
+    for text in ("why not tomorrow evening", "I was at home yesterday, come tomorrow evening", "hi, tomorrow evening please", "no cash now, tomorrow evening"):
+        seen = app.read_rules(text)
+        assert seen["slot"] == "evening" and not seen["no_cash"] and seen["question"] == "", text
+
+
+@pytest.mark.parametrize("lang, wish, text, days", [("en", "tomorrow evening", "I will not be home", "(Wed 30, Thu 31)"), ("hinglish", "kal shaam", "ghar pe nahi hounga", "(Wed 30, Thu 31)"), ("hi", "कल शाम", "मैं बाहर हूँ", "(बुध 30, गुरु 31)")])
+def test_not_home_after_the_read_back_is_a_no_to_that_day(lang, wish, text, days):
+    set_wish, _ = start(parcel(lang=lang))
+    say(set_wish, wish)
+    reply = say(set_wish, text)
+    assert days in reply.replace("Mon 28, ", "").replace("सोम 28, ", "") and "Tue 29" not in reply and "मंगल 29" not in reply, reply
+    assert tms.writes == []
