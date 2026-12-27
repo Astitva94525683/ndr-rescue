@@ -1,6 +1,6 @@
 # Architecture
 
-**AI reads the message. Code decides. Fixed sentences speak.**
+**AI reads the message. Code decides. Fixed sentences speak.** With a switch in the console, the AI may also word the answers to questions. The code keeps the facts and checks the text (section 7b).
 
 One Python process and one SQLite file. Everything is in `app.py`, in fourteen numbered sections that can be read from top to bottom.
 
@@ -46,6 +46,7 @@ flowchart LR
 5. **Decide** is plain Python. It asks for the first missing detail, or reads everything back. `settle_slot()` checks the day against the calendar and the limit of places, and offers the closest free slot if the wish is not possible.
 6. **Only a "yes" to the read-back writes to the TMS.** The change is saved in our `writes` table, then sent with its key.
 7. **Reply** with sentences from the `TEXT` table in the customer's language.
+8. **Own words, only if switched on.** `decide()` marks the lines that answer a question (`Answer`). `own_words()` asks the AI for a better wording: it gets the masked question and facts with tokens like `[AMOUNT]`, and `what_is_wrong()` reads its text. If anything is wrong or it takes too long, the fixed line stays. The decision was made before, so this step can't change a booking.
 
 ## A day that the TMS doesn't take yet (section 9b)
 
@@ -125,7 +126,7 @@ sequenceDiagram
 - **Two ways for each.** The first version used only the browser's built-in speech. On a real laptop it could not reach its speech service and had no Hindi voice (FIX-05). Now our app does it, and the browser's own speech is the spare: no key, no credit or a failed request switches to it, and the page says why. Typing always works.
 - **It follows the customer** (FIX-08). `hear()` isn't told a language, so Hindi after an English start is understood. `language_of_call()` switches when a message is in another script, or has two or more words and one that belongs only to another language. "Yes", "ok" or "Monday evening" fit everywhere and don't switch.
 - **Nobody can make it say something else or use up the credit.** The voice address speaks only our own last sentence, listening works only while a call is on, each chat has at most 60 voice requests, and all AI and voice requests together stop at `AI_DAILY_USD` a day. After that the rules and the browser's own voice go on alone.
-- **It cannot say more than our fixed sentences.** A voice bot where the AI speaks freely could promise a discount. This one can't.
+- **It cannot promise anything.** A voice bot where the AI speaks freely could promise a discount. Here the AI's words are only for answers to questions, only if the switch is on, and a text with a promise, a number or a day is thrown away.
 - **Private details stay out.** Another service hears the customer, and a voice can't be masked. So `aloud()` never lets a name, an address or the tracking number be spoken, the recording goes only to providers that don't collect it, we don't store it, and a new address goes through the chat.
 - **Speech is messy.** Speech services write "मंडे इवनिंग" for "Monday evening" and "5 p.m." with dots, so the word lists know these spellings (FIX-03).
 
@@ -147,6 +148,7 @@ sequenceDiagram
 | `kept_slots` | one slot that we keep until the TMS takes it | day, slot, and what became of it: kept, booked, late, released or missed |
 | `opt_outs` | one person who said STOP | a hash of company and number, checked before every message. Parcels from `/v1/sandbox/ndr` all carry one number, so there it counts for the parcel (FIX-11) |
 | `brands` | one brand's settings | greeting, what the agent may do by itself, languages |
+| `switches` | one thing that the desk switched on in the console | today only `ai_words`: the AI words the answers |
 | `ai_calls` | one AI call | tokens and the price OpenRouter charged, for the cost per rescue. Also each voice request of a call |
 
 ## How a double booking is prevented
@@ -175,7 +177,8 @@ sequenceDiagram
 
 | Decision | What we gain | What we pay |
 |---|---|---|
-| Fixed sentences, not AI-written replies | can't promise a refund, can't leak, can be reviewed by legal | sounds less natural |
+| Fixed sentences for everything that counts: read-back, booking, refusal, STOP | can't promise a refund, can't leak, can be reviewed by legal | sounds less natural |
+| The AI may word answers, behind a switch and a check | answers fit the question | about 1 second and 4 paise more per answer (estimate), and some good texts are thrown away because the check is strict |
 | Rules first, AI second | common messages are free and instant, and the app works without AI | long phrase lists to look after |
 | Address read by patterns, not AI | no address in an AI log, as legal asked | odd addresses are split less well, so we read them back |
 | OpenRouter between us and the model | one key for many models, a spare model is one word in the settings, each answer reports its price | one more company sees the masked text. We ask for providers that don't keep it (`data_collection: deny`) |

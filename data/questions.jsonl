@@ -1,0 +1,28 @@
+{"lang": "en", "about": "amount", "text": "is it already paid or do I need to keep money ready, and how much?"}
+{"lang": "en", "about": "address", "text": "which address are you people trying to deliver to?"}
+{"lang": "en", "about": "item", "text": "I ordered many things this week, what is inside this one?"}
+{"lang": "en", "about": "brand", "text": "who is sending me this, I can't remember"}
+{"lang": "en", "about": "attempt", "text": "why did nobody come last time? I was at home the whole day"}
+{"lang": "en", "about": "when", "text": "so when am I getting my parcel finally"}
+{"lang": "en", "about": "clock", "text": "will he come at 5 sharp? I have to pick up my kid"}
+{"lang": "en", "about": "handover", "text": "I will be out, can my mother take it from him?"}
+{"lang": "en", "about": "contact", "text": "give me the number of the delivery boy, I will explain him the way"}
+{"lang": "en", "about": "days", "text": "what options do I have for the date?"}
+{"lang": "en", "about": "tries", "text": "how many more times did you come here?"}
+{"lang": "en", "about": "", "text": "do I have to keep change ready for the driver?"}
+{"lang": "en", "about": "", "text": "can I open the box first and pay after that?"}
+{"lang": "en", "about": "", "text": "what is the weather in Chennai?"}
+{"lang": "en", "about": "address", "text": "where are you bringing it?", "spoken": true}
+{"lang": "en", "about": "amount", "text": "how much money should I keep?", "spoken": true}
+{"lang": "hinglish", "about": "amount", "text": "bhai kitna cash rakhna padega ghar pe"}
+{"lang": "hinglish", "about": "item", "text": "isme hai kya, mujhe toh yaad hi nahi"}
+{"lang": "hinglish", "about": "handover", "text": "main office mein rahunga, padosi ko de sakte ho kya"}
+{"lang": "hinglish", "about": "status", "text": "abhi parcel hai kahan"}
+{"lang": "hi", "about": "attempt", "text": "पिछली बार आप लोग आए क्यों नहीं, मैं तो घर पर ही था"}
+{"lang": "hi", "about": "address", "text": "आप किस पते पर ला रहे हैं?"}
+{"lang": "hi", "about": "contact", "text": "डिलीवरी वाले भैया का नंबर दे दीजिए"}
+{"lang": "hi", "about": "amount", "text": "मुझे कितने पैसे देने होंगे?", "spoken": true}
+{"lang": "ta", "about": "amount", "text": "எவ்வளவு பணம் தயாராக வைத்திருக்க வேண்டும்?"}
+{"lang": "ta", "about": "days", "text": "எந்த நாட்களில் கொண்டு வர முடியும்?"}
+{"lang": "ta", "about": "brand", "text": "இந்த பார்சல் யாரிடமிருந்து வருகிறது?"}
+{"lang": "ta", "about": "clock", "text": "எத்தனை மணிக்கு வருவீங்க?", "spoken": true}

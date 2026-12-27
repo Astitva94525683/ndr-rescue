@@ -67,7 +67,7 @@ Polling and webhook, a web chat in four languages, new slot, corrected address w
 | The same parcel is booked twice (it happened last quarter) | One key per change, sent again on every retry. A second booking for the same attempt is blocked |
 | The TMS is slow or down | Save the change first, retry, and tell the customer honestly that it is not saved yet |
 | Phone numbers or addresses reach an AI provider | Addresses are read on our server. The AI gets `[ADDRESS]` and `[PHONE]` |
-| A promise of a discount (it cost a brand money last year) | The AI never writes to the customer, only fixed sentences do. The desk is blocked from it too |
+| A promise of a discount (it cost a brand money last year) | Read-backs, bookings and refusals are fixed sentences. If the AI words an answer (a switch), the code throws away any text with a promise. The desk is blocked from it too |
 | We keep a slot and the TMS refuses it later | The customer heard "kept, not booked yet". We say sorry, and the desk gets the chat |
 | A customer who said STOP is messaged again | The number is blocked on our side first, then in the TMS |
 | The AI misreads a message | Nothing is written without a "yes" to a full read-back |

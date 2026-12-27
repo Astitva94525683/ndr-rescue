@@ -74,6 +74,7 @@ The second call answers only when the write to the TMS is finished.
 | Bonus | Pincode check, replies in Hindi and Tamil script | done |
 | Extra | Before the delivery: two messages, a call, then a new slot | done on **sample data** |
 | Extra | The call: a web page rings, speaks, listens and books a free slot | done **in the browser**, no phone is dialled |
+| Extra | The AI answers questions in its own words | built, **off** until the desk switches it on in the console ("AI check"), see below |
 | Bonus | Voice call when there is no reply after a failure | not built |
 
 ## When the customer wants another day
@@ -96,6 +97,16 @@ The TMS takes a booking for today up to 3 days ahead, and never for a Sunday. Th
 On the morning when the TMS opens the day, the worker books the kept slot, once, and tells the customer. If the TMS is down it tries again, and after a day the desk gets it too. After a STOP the slot is released, because the TMS takes no booking for that parcel any more. In the console a kept slot is **not** counted as rescued.
 
 The limit counts first deliveries, booked re-attempts and kept slots together, 20 per city, day and slot. The automated test chats (`/api/eval`) are the exception: for the 3 days that the TMS decides itself, our own limit doesn't turn them away, and they take no place away from others.
+
+## Answers in the AI's own words (a switch)
+
+Normally every reply is one of our fixed sentences. With the switch on, the AI may word the **answers to questions**: "will my mother be able to take it?", "which address are you coming to?". Everything else keeps its fixed sentence: read-backs, bookings, STOP, refunds, "I am not a person".
+
+- **The code gives the facts.** The AI writes `[AMOUNT]`, `[DELIVERY]` or `[ADDRESS]`, and the code puts in the real value. It never gets an amount, a day, a name, a number or an address from us.
+- **The code reads the text before the customer does.** A number, a day, a link, a promise, a booking that doesn't exist, "I will tell the driver", a yes or no, or a missing fact: then our fixed sentence goes out. The same happens if the AI needs more than 5 seconds (3 in a call).
+- **What the code can't check** is a wrong sentence without any of these, for example a wrong tone. That is why it is a switch, and why the console has a button that tries 28 typical questions and shows both answers side by side.
+- **Cost:** about 4 paise per answer (estimate from the price list: 700 tokens in, 80 out). It may use 60% of the daily AI limit, so reading messages goes on when it is used up.
+- **The test endpoints always get the fixed sentences.** A test needs the same answer every time, and it would use up the AI limit of the live link.
 
 ## Before the delivery: what is real and what is not
 
@@ -123,7 +134,7 @@ If one way fails, the page says why and tries the other. A real phone call would
 ## Tests
 
 ```bash
-pytest -q                                                       # 568 tests, no internet needed
+pytest -q                                                       # 622 tests, no internet needed
 python eval_harness.py data/sample_conversations.jsonl          # the 300 sample chats, rules only
 python eval_harness.py data/sample_conversations.jsonl --ai     # the same with the AI
 TMS_API_KEY=... python eval_real.py data/sample_conversations.jsonl 40    # 40 of them on the real practice TMS, about 6 minutes
@@ -199,12 +210,13 @@ The first two are ideas by Astitva for the part before the delivery. Both decide
 | A refused day, and "What is the address?" | found by Astitva, fixed by Claude | on a call on the live link Astitva said no to Monday, and Monday was offered again (`FIX-17`). "What is the address?" got "I don't have that detail", although we have it (`FIX-18`). Claude then asked about 40 customer questions in nine situations and four languages, and fixed what sounded wrong |
 | 7 days, not more | rule by Astitva, code by Claude | Astitva wanted the reason for the 7 days in this README. Checking it, Claude found that a kept slot could be moved again and again, so now the 7 days count from the first one (`FIX-19`) |
 | A question is no yes | found and fixed by Claude | while testing the next change, "Will you come at 5?" before a delivery confirmed the visit (`FIX-20`), and "I will be there" was not understood (`FIX-21`). Short messages like "why?", "nobody called me", "I have no cash" or "hi" got "I didn't understand that" (`FIX-22`). Then whole conversations showed the worst one: "is it confirmed?", "can you confirm?" and "haan boliye" (yes, tell me) booked the delivery, because they contain a yes word (`FIX-23`). All are fixed, and every reply in the 300 sample chats stayed the same |
+| Answers in the AI's own words | decided by Astitva, built by Claude | Astitva kept finding questions that the fixed sentences answered badly, and wanted the AI to answer. Claude built it so that the code keeps every fact and reads each text first. Claude had no AI key, so it tested that reading with 115 texts of its own, good and wrong ones, and played 12,000 random talks twice, switch on and off: no booking changed, and in 6 talks the team was called later because the AI could answer |
 | One customer for both parts | asked by Astitva, code by Claude | Astitva wanted to choose a customer once and see the same person after a failed delivery and before one, and the name and city beside every tracking number in the console |
 | One login, all customers | decided by Astitva, code by Claude | Claude first made 15 made-up customers. Astitva wanted every original customer of the pilot list, behind one demo login, and no second password for the console. Google sign-in was discussed and left for later, because without a list of people anybody could log in |
 | Putting it online | Astitva runs it, scripts by Claude | Astitva deployed it and wanted it to update itself from GitHub. Claude wrote `deploy/` and rehearsed it with broken versions |
 | The look of the screens | asked by Astitva, designed by Claude | Astitva wanted it more professional before the final test. Colors are in `.streamlit/config.toml`, the rest is `LOOK` in `app.py`. It was checked with drawn pictures of each page |
 | Finding bugs | Claude (Claude Code) | played the 300 sample chats and its own test chats, read the wrong ones and fixed the causes. The comments marked `FIX-01`, `FIX-02` ... in `app.py` tell what broke and why |
-| Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read, and writes down what a caller says. It never writes to a customer or to the TMS |
-| Inside the product | Gemini 3.8 Flash-Lite TTS through OpenRouter | reads our fixed sentences aloud in the call |
+| Inside the product | Gemini 3.5 Flash-Lite through OpenRouter (spare: 3.1 Flash-Lite) | reads customer messages that the rules can't read, and writes down what a caller says. If the switch is on, it also words answers to questions, and the code checks each text. It never writes to the TMS |
+| Inside the product | Gemini 3.8 Flash-Lite TTS through OpenRouter | reads our sentences aloud in the call |
 
-**What AI was not trusted with:** deciding, dates, addresses, writing to the TMS, and the words that customers read.
+**What AI was not trusted with:** deciding, dates, amounts, addresses, writing to the TMS, and the words of a read-back, a booking or a refusal.
