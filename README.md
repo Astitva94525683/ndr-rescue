@@ -23,7 +23,7 @@ Built for AccioJob India AI Open, Round 2 (Forward Deployed Engineer, Build).
 
 | User name | Password |
 |---|---|
-| `demo` | _added on the day of the submission_ |
+| `demo` | desk-uoywp2wl |
 
 Each parcel has one chat, because a parcel may be booked only once. For a fresh start choose another customer. A customer's own chat and call links, the webhook and the addresses for the automated tests work without this login.
 
