@@ -2304,3 +2304,41 @@ def test_other_words_about_calling():
         chat, _ = start(parcel(f"D{i}", phone=f"98123456{i:02d}"))
         reply = say(chat, text)
         assert app.load_chat(chat)[0]["status"] == status and "didn't understand" not in reply, (text, reply)
+
+
+# -- FIX-26: the address chat --------------------------------------------------------
+
+def test_a_pincode_alone_is_checked_and_noted():
+    chat, _ = start(parcel(reason="ADDRESS_ISSUE", remark="Address incomplete"))
+    assert "999999" in say(chat, "pincode is 999999")
+    reply = say(chat, "560038")
+    assert "560038" in reply and "house or flat number" in reply and "pincode." not in reply      # it asks only for the rest
+    reply = say(chat, "22, 4th Cross, Indiranagar, near the park")
+    assert "22, 4th Cross, Indiranagar (landmark: the park), Bengaluru 560038" in reply
+    say(chat, "yes")
+    assert [(w["line1"], w["pincode"]) for w in tms.writes] == [("22, 4th Cross, Indiranagar", "560038")]
+
+
+def test_a_landmark_alone_is_noted():
+    for i, (lang, text, word) in enumerate([("en", "landmark is city hospital", "city hospital"), ("hinglish", "shiv mandir ke paas", "shiv mandir")]):
+        chat, _ = start(parcel(f"L{i}", reason="ADDRESS_ISSUE", remark="Address incomplete", lang=lang))
+        reply = say(chat, text)
+        assert word in reply and "pincode" in reply and app.load_chat(chat)[0]["lang"] == lang
+
+
+@pytest.mark.parametrize("lang, text, words", [
+    ("hinglish", "ghar number 22, gali 4, mandir ke paas, 560038", "Kya yeh sahi hai"), ("hi", "मकान नंबर 22, गली 4, मंदिर के पास, 560038", "क्या यह सही है"),
+    ("ta", "22, காந்தி தெரு, கோவில் அருகில், 600020", "இது சரியா"), ("en", "22, 4th Cross, Indiranagar, near the park, 560038", "Is this correct")])
+def test_an_address_does_not_change_the_language(lang, text, words):
+    chat, _ = start(parcel(reason="ADDRESS_ISSUE", remark="Address incomplete", lang=lang))
+    assert words in say(chat, text)
+
+
+@pytest.mark.parametrize("turns, address", [
+    (["change address to 5, Park Street, Kolkata 700016", "no landmark"], "5, Park Street, Kolkata 700016"), (["5, Park Street, 700016", "no landmark"], "5, Park Street, 700016"),
+    (["560038", "700016", "5, Park Street", "no landmark"], "5, Park Street, 700016"), (["5, Park Street, 560999", "no landmark"], "5, Park Street, Bengaluru 560999"),
+    (["12 MG Road, Pune 411001", "no landmark"], "12 MG Road, Pune 411001"), (["5, Park Street, Mumbai 421301", "no landmark"], "5, Park Street, Mumbai 421301"),
+    (["560038", "5, Park Street, Mumbai 421301", "no landmark"], "5, Park Street, Mumbai 421301"), (["12 MG Road, Pune 411001", "no landmark", "no", "5, Park Street, Mumbai 421301", "no landmark"], "5, Park Street, Mumbai 421301")])
+def test_the_old_city_is_not_kept_for_a_new_pincode(turns, address):
+    chat, _ = start(parcel(reason="ADDRESS_ISSUE", remark="Address incomplete"))
+    assert f"New address: {address}\n" in say(chat, *turns)

@@ -1265,7 +1265,10 @@ def read_message(text, conv, ship):
     if SHORT_YES.fullmatch(masked) or SHORT_NO.fullmatch(masked):
         seen = {**EMPTY, "yes": not SHORT_NO.fullmatch(masked), "no": bool(SHORT_NO.fullmatch(masked)), "sure": True}
     wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
-    language = wish or detect_language(masked, conv["lang"])
+    # FIX-26: an address in Hindi or Tamil was masked before the language was read, and "[ADDRESS]" looked like an English word, so the
+    # answer came in English. Now the script of the whole message counts, and for Latin letters only the words that are left
+    script = re.search(r"[\u0900-\u097F\u0B80-\u0BFF]", clean)
+    language = wish or detect_language(clean if script else re.sub(r"\[[A-Z]+\]", " ", masked), conv["lang"])
     day_to_confirm = conv.get("stage") == "confirm" and "reattempt" in conv["draft"].get("want", [])
     if (conv["draft"].get("asked") == "visit" or (day_to_confirm and not seen["slot"])) and not seen["day"] and CANT_COME.search(masked):
         seen.update(no=True, yes=False, delivery=False, sure=True)       # "I am out of town" = no, not at this time
@@ -1462,6 +1465,21 @@ TEXT = {
     "hinglish": "Courier ko landmark chahiye. Aapke ghar ke paas kya hai? Address badla hai toh poora address bhejiye.",
     "hi": "कूरियर को लैंडमार्क चाहिए। आपके घर के पास क्या है? पता बदला है तो पूरा पता भेजिए।",
     "ta": "கூரியருக்கு லேண்ட்மார்க் தேவை. உங்கள் வீட்டிற்கு அருகில் என்ன உள்ளது? முகவரி மாறியிருந்தால் முழு முகவரி அனுப்புங்கள்."},
+"got_pincode": {
+    "en": "Thank you, we deliver to pincode {pincode}. Please also send the house or flat number, the street and area, and a landmark.",
+    "hinglish": "Dhanyavaad, pincode {pincode} par hamari delivery hai. Ab ghar ya flat number, gali aur area, aur landmark bhi bhejiye.",
+    "hi": "धन्यवाद, पिनकोड {pincode} पर हमारी डिलीवरी है। अब घर या फ्लैट नंबर, गली और इलाका, और लैंडमार्क भी भेजिए।",
+    "ta": "நன்றி, பின்கோடு {pincode}-க்கு டெலிவரி உண்டு. வீடு அல்லது பிளாட் எண், தெரு, பகுதி, லேண்ட்மார்க் ஆகியவற்றையும் அனுப்புங்கள்."},
+"got_landmark": {
+    "en": "Thank you, I noted the landmark: {landmark}. Please also send the house or flat number, the street and area, and the 6-digit pincode.",
+    "hinglish": "Dhanyavaad, landmark note kar liya: {landmark}. Ab ghar ya flat number, gali aur area, aur 6 digit ka pincode bhi bhejiye.",
+    "hi": "धन्यवाद, लैंडमार्क नोट कर लिया: {landmark}। अब घर या फ्लैट नंबर, गली और इलाका, और 6 अंकों का पिनकोड भी भेजिए।",
+    "ta": "நன்றி, லேண்ட்மார்க் குறித்துக்கொண்டேன்: {landmark}. வீடு அல்லது பிளாட் எண், தெரு, பகுதி, 6 இலக்க பின்கோடு ஆகியவற்றையும் அனுப்புங்கள்."},
+"got_pincode_landmark": {
+    "en": "Thank you, I noted {landmark} and pincode {pincode}. Please also send the house or flat number, and the street and area.",
+    "hinglish": "Dhanyavaad, {landmark} aur pincode {pincode} note kar liya. Ab ghar ya flat number, aur gali aur area bhi bhejiye.",
+    "hi": "धन्यवाद, {landmark} और पिनकोड {pincode} नोट कर लिया। अब घर या फ्लैट नंबर, और गली और इलाका भी भेजिए।",
+    "ta": "நன்றி, {landmark} மற்றும் பின்கோடு {pincode} குறித்துக்கொண்டேன். வீடு அல்லது பிளாட் எண், தெரு, பகுதியையும் அனுப்புங்கள்."},
 "ask_landmark": {
     "en": "Which landmark is near the address? If there is none, reply \"no landmark\".",
     "hinglish": "Address ke paas kaunsa landmark hai? Agar nahi hai toh \"no landmark\" likhein.",
@@ -2225,7 +2243,7 @@ def decide(conv, ship, seen, spoken=False):
         return [say("abuse_close")]
     if conv["stage"] == "confirm" and seen["no"] and "address" in d["want"]:
         conv["stage"], d["asked"] = "collect", "line1"     # something in the address is wrong: take it again
-        for key in ("line1", "landmark", "pincode", "city", "landmark_asked"):
+        for key in ("line1", "landmark", "pincode", "city", "city_of_pin", "landmark_asked"):
             d.pop(key, None)
         return [say("ask_change"), say("ask_line1")]
     if conv["stage"] == "confirm" and (seen["no"] or seen["other_day"]):
@@ -2409,6 +2427,8 @@ def update_draft(conv, ship, seen):
             d[key] = seen[key]
     if "pincode" in seen or "line1" in seen:
         d.pop("pincode_ok", None)
+    if "city" in seen:
+        d.pop("city_of_pin", None)
     if seen["address_ok"]:
         d["address_asked"] = True                      # the customer checked it, so we don't ask again
         want.discard("address")
@@ -2567,30 +2587,52 @@ def check_address(conv, ship):
         only_pincode = d.get("pincode") and "pincode" in remark
         only_landmark = d.get("landmark") and "landmark" in remark
         if not (only_pincode or only_landmark):
+            # FIX-26: "560038" alone got the same long question again. Now we check it, and say what is still missing
+            if d.get("pincode") and (problem := check_pincode(conv, ship)):
+                return problem
             d["asked"] = "line1"
-            return [say("ask_line1")]
+            parts = [k for k in ("pincode", "landmark") if d.get(k)]
+            return [say(f"got_{'_'.join(parts)}", pincode=d.get("pincode"), landmark=d.get("landmark"))] if parts else [say("ask_line1")]
         d["line1"] = ship["line1"]
         if only_landmark and not d.get("pincode"):
             d["pincode"] = ship["pincode"]
     if not d.get("pincode"):
         d["asked"] = "pincode"
         return [say("ask_pincode")]
-    if not re.fullmatch(r"[1-9]\d{5}", d["pincode"]):
-        bad, d["asked"] = d.pop("pincode"), "pincode"
-        return [say("bad_pincode", pincode=bad), say("ask_pincode")]
-    if not d.get("pincode_ok"):
-        answer = look_up_pincode(ship["tenant_id"], d["pincode"])
-        add_event(ship["awb"], "pincode_checked", f"{'served' if answer['ok'] else 'not served'}")
-        if not answer["ok"]:
-            bad, d["asked"] = d.pop("pincode"), "pincode"
-            return [say("no_service", pincode=bad)]
-        d["pincode_ok"] = True
-        d["city"] = answer["city"] or CITY_OF_PIN.get(d["pincode"][:3]) or d.get("city") or ship["city"]
+    problem = check_pincode(conv, ship)
+    if problem:
+        return problem
+    if not d.get("city"):                              # neither the pincode nor the customer named one of our cities
+        *street, town = d["line1"].split(", ")
+        if len(street) > 1 and re.fullmatch(r"[^\W\d]+(?: [^\W\d]+)?", town):
+            d["line1"], d["city"] = ", ".join(street), town           # "5, Park Street, Kolkata 700016" was read back as "Kolkata, Bengaluru"
+        else:                                          # the same region: the same city. Else none, because the old one would be wrong
+            d["city"] = ship["city"] if d["pincode"][:2] == (ship["pincode"] or "")[:2] else ""
     if "landmark" not in d:
         if not d.get("landmark_asked"):
             d["landmark_asked"], d["asked"] = True, "landmark"
             return [say("ask_landmark")]
         d["landmark"] = ""
+    return None
+
+
+def check_pincode(conv, ship):
+    """Six digits, and does Dellivery go there? Returns what to say about a wrong pincode, or None if it is fine."""
+    d, lang = conv["draft"], conv["lang"]
+    if d.get("pincode_ok"):
+        return None
+    if not re.fullmatch(r"[1-9]\d{5}", d["pincode"]):
+        bad, d["asked"] = d.pop("pincode"), "pincode"
+        return [t("bad_pincode", lang, ship, pincode=bad), t("ask_pincode", lang, ship)]
+    answer = look_up_pincode(ship["tenant_id"], d["pincode"])
+    add_event(ship["awb"], "pincode_checked", f"{'served' if answer['ok'] else 'not served'}")
+    if not answer["ok"]:
+        bad, d["asked"] = d.pop("pincode"), "pincode"
+        return [t("no_service", lang, ship, pincode=bad)]
+    d["pincode_ok"] = True
+    known = answer["city"] or CITY_OF_PIN.get(d["pincode"][:3], "")
+    if known or d.get("city_of_pin"):                  # the pincode knows the city better than the customer's words
+        d["city"] = d["city_of_pin"] = known           # a new pincode in an unknown area also takes back the city of the last one
     return None
 
 
@@ -2611,7 +2653,7 @@ def look_up_pincode(tenant_id, pincode):
 
 def full_address(d):
     landmark = f" (landmark: {d['landmark']})" if d.get("landmark") else ""
-    return f"{d['line1']}{landmark}, {d['city']} {d['pincode']}"
+    return f"{d['line1']}{landmark}, {d['city']} {d['pincode']}".replace(",  ", ", ")
 
 
 def summary(conv, ship):
