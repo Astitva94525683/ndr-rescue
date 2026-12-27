@@ -2269,3 +2269,38 @@ def test_the_poll_respects_stop_and_the_setting(monkeypatch):
     monkeypatch.setattr(app, "AUTO_CONTACT", False)
     tms.ndrs[parcel("S4")]["attempted_at"] = "2026-12-28T06:12:00Z"
     assert "S4" not in poll(monkeypatch, "2026-12-28T06:15:00+00:00")
+
+
+# -- FIX-25: short replies -----------------------------------------------------------
+
+@pytest.mark.parametrize("lang, wish, text", [
+    *[("hinglish", "kal subah 10 baje", x) for x in ("ha", "haa ji", "ji ha", "hnji", "thk h", "ha kar do", "chalega", "👍")], *[("en", "tomorrow evening", x) for x in ("👍", "👍🏽", "👌", "y", "okk", "great", "yes 👍")],
+    *[("hi", "कल शाम", x) for x in ("हा", "हाँजी", "पक्का", "👍")], *[("ta", "நாளை மாலை", x) for x in ("ஆமாங்க", "seringa", "👍")]])
+def test_a_short_yes_books(lang, wish, text):
+    chat, _ = start(parcel(lang=lang))
+    say(chat, wish)
+    reply = say(chat, text)
+    assert len(tms.writes) == 1 and app.load_chat(chat)[0]["lang"] == lang, reply
+
+
+@pytest.mark.parametrize("lang, wish, text", [
+    *[("en", "tomorrow evening", x) for x in ("👎", "n", "haha", "ha ha", "ok?", "yes 👎", "🙏", "yes why")], *[("hinglish", "kal subah", x) for x in ("ha ha ha", "ha nahi", "ha boliye", "hmm")], *[("hi", "कल शाम", x) for x in ("हा हा", "👎")]])
+def test_what_only_looks_like_a_short_yes(lang, wish, text):
+    chat, _ = start(parcel(lang=lang))
+    say(chat, wish)
+    say(chat, text)
+    assert tms.writes == [], text
+
+
+def test_call_me_instead_goes_to_a_person():
+    for i, (lang, text) in enumerate([("en", "call me instead"), ("en", "can you call me back"), ("hinglish", "mujhe call karo"), ("hi", "मुझे फोन कीजिए"), ("ta", "எனக்கு கால் பண்ணுங்க")]):
+        chat, _ = start(parcel(f"C{i}", lang=lang))
+        say(chat, text)
+        assert app.load_chat(chat)[0]["status"] == "with_team", text
+
+
+def test_other_words_about_calling():
+    for i, (text, status) in enumerate([("call me before coming", "open"), ("call me when you reach", "open"), ("did you call me", "open"), ("why did you not call me", "open"), ("stop calling me", "opted_out"), ("don't call me again", "opted_out")]):
+        chat, _ = start(parcel(f"D{i}", phone=f"98123456{i:02d}"))
+        reply = say(chat, text)
+        assert app.load_chat(chat)[0]["status"] == status and "didn't understand" not in reply, (text, reply)

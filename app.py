@@ -545,7 +545,7 @@ MONTH_DATE = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({MONTHS})[
 DAY_NUMBER = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th|\s*(?:tarikh|taarikh|तारीख|தேதி))(?=\W|$)", re.I)
 
 WORDS = {   # what the customer says -> what it means
-    "stop": any_of(r"unsubscribe|opt ?out|do ?n'?o?t (?:message|text|msg|contact) me(?: again)?|stop (?:messag|text|send|contact|bother|spam)\w*(?: me)?|remove (?:me|my number)|no more (?:messages|msgs|texts)|"
+    "stop": any_of(r"stop calling(?: me)?|(?:do ?n'?o?t|never) call me (?:again|any ?more)|unsubscribe|opt ?out|do ?n'?o?t (?:message|text|msg|contact) me(?: again)?|stop (?:messag|text|send|contact|bother|spam)\w*(?: me)?|remove (?:me|my number)|no more (?:messages|msgs|texts)|"
                    r"(?:message|msg|messages) (?:band|mat) (?:karo|kar do|karna|bhejo|bhejna)|stop bhejna band karo|(?:message|msg|messages) (?:mat|na) \w+|mat (?:bhejo|bhejna) (?:message|msg)|"
                    r"(?:मैसेज|संदेश|मेसेज) (?:बंद करो|बंद करें|बंद कीजिए|मत भेजो|मत भेजिए|न भेजें|न भेजिए)|मुझे मैसेज मत|स्टॉप|"
                    r"(?:மெசேஜ்|செய்தி|மெசேஜ்கள்) (?:அனுப்பாதீர்கள்|அனுப்பாதீங்க|அனுப்ப வேண்டாம்|அனுப்பாதே|பண்ணாதீங்க|பண்ண வேண்டாம்)|நிறுத்துங்கள்|நிறுத்து|ஸ்டாப்"),
@@ -568,7 +568,10 @@ WORDS = {   # what the customer says -> what it means
     "delivery": any_of(r"(?:i )?want it|deliver(?: it| again| karo| kar do| kardo)?|re-?deliver|send (?:it|again)|come(?: again)?|re-?attempt|chah?iye|chahie|bhej ?(?:do|dena|dijiye|na)|"
                        r"aa ?ja(?:o|na|iye|yiye)|aa jaana|aana|le aa(?:o|na)|de (?:do|dena|jao|jana)|चाहिए|आ (?:जाइए|जाओ|जाना|सकते)|आइए|आना|भेज (?:दीजिए|दो|दें|देना)|भेजिए|दे (?:दीजिए|दो|देना|जाइए)|"
                        r"வேண்டும்|வேணும்|வாருங்கள்|வாங்க|வரலாம்|அனுப்புங்கள்|அனுப்புங்க|கொடுங்கள்|கொண்டு வாருங்கள்|venum|vaa?nga|vara?laam|anuppunga|kudunga"),
-    "human": any_of(r"(?:already|have|had|i|we) paid(?: (?!when|if|later)\w+){0,4}|(?:payment|pay|paisa|paise) (?:kar|de|bhej) (?:diy?a|chuka|chuki)(?: hai| hoon| hu)?|(?:भुगतान|पेमेंट) (?:कर दिया|हो गया|कर चुका|कर चुकी)(?: है| हूँ| हूं)?|पैसे दे दिए|(?:பணம்|பேமெண்ட்) (?:கட்டிட்டேன்|கட்டியாச்சு|செலுத்திவிட்டேன்|பண்ணிட்டேன்)|"
+    "human": any_of(r"(?<!you )(?<!'t )(?<!ont )(?<!not )(?<!ever )(?<!ody )(?<!one )(?:(?:please|pls|plz|just|can you|could you|will you|would you|better|rather) )*(?:give me a (?:call|ring)|(?:call|phone|ring) me)(?: (?:instead|now|back|please|pls|up|on (?:my )?(?:phone|mobile|number)|directly))*|"
+                    r"(?:mujhe |mujhko |ek baar |please |plz )*(?:call|phone) kar(?:o|do| do|iye|ijiye|na)?(?: (?:mujhe|please|plz|na|ji))*|call kijiye|(?:मुझे |एक बार |प्लीज़ )*(?:कॉल|फ़ोन|फोन) (?:करो|करें|कीजिए|कीजिये|करिए|कर दो|कर दीजिए|करना)|"
+                    r"(?:எனக்கு |என்னை )?(?:கால்|போன்|ஃபோன்) (?:பண்ணுங்க(?:ள்)?|பண்ணு|செய்யுங்கள்)|(?:enakku )?(?:call|phone) pannunga|"
+                    r"(?:already|have|had|i|we) paid(?: (?!when|if|later)\w+){0,4}|(?:payment|pay|paisa|paise) (?:kar|de|bhej) (?:diy?a|chuka|chuki)(?: hai| hoon| hu)?|(?:भुगतान|पेमेंट) (?:कर दिया|हो गया|कर चुका|कर चुकी)(?: है| हूँ| हूं)?|पैसे दे दिए|(?:பணம்|பேமெண்ட்) (?:கட்டிட்டேன்|கட்டியாச்சு|செலுத்திவிட்டேன்|பண்ணிட்டேன்)|"
                     r"(?:speak|talk|connect)(?: me)? (?:to|with) \w+(?: \w+)?|customer care|customer support|real person|human(?: agent)?|agent|manager|supervisor|complaint|"
                     r"kisi se baat|insaan se|baat kar(?:ni|na|ao|wao)(?: hai)?|किसी से बात|इंसान से|मैनेजर|शिकायत|बात कर(?:नी|ाओ|ाइए)|மனிதரிடம்|மேனேஜர்|புகார்|யாரிடமாவது பேச|pesanum"),
     "received": any_of(r"already (?:received|got|delivered)(?: it)?|(?:have|i) (?:received|got) (?:it|the (?:order|parcel))|(?:parcel |order )?mil (?:gaya|chuka)(?: hai)?|मिल (?:गया|चुका)|கிடைத்துவிட்டது|கிடைத்தது|வந்துவிட்டது|vandhuduchu"),
@@ -578,7 +581,8 @@ WORDS = {   # what the customer says -> what it means
     "yes": any_of(r"yes|yeah|yep|yup|ya|yess+|ok(?:ay|ie)?|k|sure|correct|right|fine|good|works|confirm(?:ed)?|perfect|go ahead|haa?n+|haa?n ?ji|ji haa?n|sahi(?: hai)?|theek(?: hai)?|thee?k|thik(?: hai)?|bilkul|done|"
                   r"हाँ|हां|जी|सही(?: है)?|ठीक(?: है)?|बिल्कुल|ओके|ஆமாம்|ஆமா|ஆம்|சரி(?:தான்|யானது)?|ஓகே|यस|येस|யெஸ்|எஸ்(?![\u0B80-\u0BFF])|aamaa?m?|aam|sari|seri|correctu") ,
     "no": any_of(r"no|nope|nah|not (?:correct|right|ok|okay|fine)|incorrect|wrong|nah?i+n?|nhi|galat(?: hai)?|नहीं|नही|ग़लत|गलत(?: है)?|இல்லை|இல்ல|नो|நோ(?![\u0B80-\u0BFF])|தவறு|தப்பு|illai?|thavaru|thappu"),
-    "call_first": any_of(r"call (?:me )?(?:before|first|once before)(?: (?:coming|delivery|you come))?|aane se pehle (?:call|phone)(?: kar(?:o|na|lena|dena))?|(?:call|phone) kar(?:ke| ke) aana|आने से पहले (?:फ़ोन|फोन|कॉल)(?: कर(?:ें|ना|लेना|दें))?|வருவதற்கு முன்(?:னால்)? (?:போன்|கால்)(?: பண்ணுங்க| செய்யுங்கள்)?"),
+    "call_first": any_of(r"(?:call|phone|ring) (?:me )?(?:before|first|once before)(?: (?:coming|delivery|you come))?|(?:call|phone|ring) me (?:once |only )?(?:when|once|after|if) (?:you|he|they|the (?:driver|courier)|driver|courier)(?: \w+){0,4}|(?:pahun?ch|aa) ?(?:kar|ke|jao toh|jaye toh) (?:call|phone)(?: kar(?:o|na|lena|dena))?|"
+                         r"aane se pehle (?:call|phone)(?: kar(?:o|na|lena|dena))?|(?:call|phone) kar(?:ke| ke) aana|आने से पहले (?:फ़ोन|फोन|कॉल)(?: कर(?:ें|ना|लेना|दें))?|வருவதற்கு முன்(?:னால்)? (?:போன்|கால்)(?: பண்ணுங்க| செய்யுங்கள்)?"),
 }
 QUESTIONS = {
     "who": any_of(r"who (?:is this|are you|r u)|are you (?:a |an )?(?:bot|robot|human|ai|real|machine)|is this (?:a )?(?:scam|fraud|spam|real|bot)|kaun (?:ho|hai|bol raha)|kau?n ho aap|कौन (?:हो|हैं|है|बोल)|நீங்கள் யார்|யார் நீங்கள்|neenga yaaru|yaaru"),
@@ -883,7 +887,7 @@ ASKING = re.compile(r"\?\W*$|^\W*(?:(?:ok(?:ay)?|so|and|but|hi|hello|hey|sir|bha
 # These are whole messages, not words inside a sentence, and they are looked up only if the lists above found nothing. So nothing else reads differently
 _YOU = r"(?:you|he|they|it|the (?:driver|courier|delivery (?:boy|man|guy))|driver|courier)"
 EVERYDAY = [({**what}, re.compile(r"\W*(?:(?:ok(?:ay)?|so|but|and|sorry|hello|hi|hey|please|sir|madam|bhaiya|bhai|to|toh|par|पर|तो|भाई)\W+)*(?:" + any_of(words).pattern + r")(?:\W+(?:please|sir|madam|bhaiya|bhai|ji|yaar|then|now|kya|na|जी|भाई))*\W*", re.I)) for what, words in (
-    ({"question": "attempt"}, r"why(?: not| now)?|how come|why (?:is it |was it )?(?:so )?late|(?:it is |it's |its )?(?:so |very |too )late|(?:no ?one|nobody) (?:came|called|call|contacted)(?: me| to me| here| home)?|" + _YOU + r" (?:never|did ?n'?t|did not) (?:come|came|call|called|reach)(?: me)?|"
+    ({"question": "attempt"}, r"why(?: not| now)?|(?:why )?did(?: you|n.t you)(?: not| even)? (?:call|phone) me|why (?:did )?(?:you )?(?:not|never|did ?n.t) (?:you )?(?:call|phone)(?: me)?|how come|why (?:is it |was it )?(?:so )?late|(?:it is |it's |its )?(?:so |very |too )late|(?:no ?one|nobody) (?:came|called|call|contacted)(?: me| to me| here| home)?|" + _YOU + r" (?:never|did ?n'?t|did not) (?:come|came|call|called|reach)(?: me)?|"
                               r"(?:i )?(?:did ?n'?t|did not|never) (?:get|got|receive|received) (?:any|a|the|your) (?:phone )?call|i was (?:waiting|at home|home|there)(?: (?:the )?(?:whole|all) day| that day)?|i (?:had )?waited(?: for (?:you|him|it))?(?: (?:the )?(?:whole|all) day)?|"
                               r"ky(?:u|oo|un|oon|on)(?: nah?i+n?)?|koi(?: bhi)?(?: call| phone)? nah?i+n? aa?ya|(?:call|phone) nah?i+n? aa?ya|(?:main |mai )?(?:toh? )?ghar (?:pe|par)(?: hi)? (?:tha|thi)|"
                               r"क्यों(?: नहीं)?|कोई(?: भी)?(?: फ़ोन| फोन| कॉल)? नहीं आया|(?:फ़ोन|फोन|कॉल) नहीं आया|(?:मैं )?(?:तो )?घर (?:पर|पे)(?: ही)? (?:था|थी)|ஏன்|யாரும் (?:வரல|வரவில்லை|வரலை)|(?:போன்|கால்) (?:வரல|வரவில்லை|வரலை)|(?:நான் )?வீட்டில்(?:தான்)? இருந்தேன்"),
@@ -909,11 +913,21 @@ YES_IN_A_QUESTION = re.compile(r"^\W*(?:(?:so|and|but|hello|hi|hey|sir|bhaiya|bh
                                r"(?! (?:fine|ok|okay|good|correct|right|perfect|confirmed|confirm|done|sure|be|come|do|take|accept|pay|receive|collect|wait|works?)\b)"
                                r"|^\W*kya\b|\bkya\W*$|\bhai na+\W*$|^\W*क्या(?![\u0900-\u097F])|(?<![\u0900-\u097F])क्या\W*$|है ना?\W*$|சரியா\W*$", re.I)
 # How people pick up a phone: they are there, but they haven't agreed to anything
-TELL_ME = re.compile(r"\W*(?:(?:yes|yeah|ya|haa?n|haa?n ji|ji|ji haa?n|hello|हाँ|हां|जी|हाँ जी|हां जी|जी हाँ|जी हां|हेलो|हैलो|ஆமா|ஆமாம்|ஹலோ)\W+)*"
+TELL_ME = re.compile(r"\W*(?:(?:yes|yeah|ya|haa?n|ha+|haa?n ji|ji|ji haa?n|hello|हाँ|हां|जी|हाँ जी|हां जी|जी हाँ|जी हां|हेलो|हैलो|ஆமா|ஆமாம்|ஹலோ)\W+)*"
                      r"(?:speaking|(?:please )?tell me|boliye|bolo|bol(?: raha| rahi) (?:hoon|hu|hun)|kahiye|kaho|bataiye|batao|बोलिए|बोलिये|बोलो|बोल रह[ाी] (?:हूँ|हूं)|कहिए|कहिये|बताइए|बताइये|बताओ|சொல்லுங்க(?:ள்)?|பேசுங்க(?:ள்)?|பேசுறேன்)(?:\W+(?:sir|madam|ji|please|जी))*\W*"
-                     r"|\W*(?:(?:yes|yeah|haa?n|ji|हाँ|हां|जी|ஆமா) (?:hello|hallo|हेलो|हैलो|ஹலோ|what)|(?:hello|hallo|हेलो|हैलो|ஹலோ) (?:yes|yeah|haa?n|ji|हाँ|हां|जी|ஆமா))\W*", re.I)
+                     r"|\W*(?:(?:yes|yeah|haa?n|ha+|ji|हाँ|हां|जी|ஆமா) (?:hello|hallo|हेलो|हैलो|ஹலோ|what|why)|(?:hello|hallo|हेलो|हैलो|ஹலோ) (?:yes|yeah|haa?n|ha+|ji|हाँ|हां|जी|ஆமா))\W*", re.I)
+# FIX-25: "ha", "okk", "y" and a thumbs-up got "I didn't understand". Only a whole message counts: "haha" and "ha ha" are a laugh, "ha nahi" is a no
+_YES_WORD = (r"(?:y|yea+h*|yes+|yep|yup|ok+|okay|ok(?:ie|ies|ey|y)|okok|ohk|sure|alright|all right|absolutely|of course|exactly|great|cool|perfect|book (?:it|kar ?do|kardo)|(?:please )?do it|please do|"
+             r"ha+|h[an]n+|haa+n+|hn|han ?ji|h(?:aa?|n|aa?n) ?ji|ji|jee|ji ha+n?|pakka|bilkul|t(?:hee?)?k|thik|thk|theek|sahi|(?:tk|thk|thik|theek|sahi) (?:h|hai)|chalega|chalegi|chal jayega|ho jayega|kar ?do|kar dijiye|kar dena|kijiye|"
+             r"हा|हाँ|हां|हाँ ?जी|हां ?जी|हा जी|जी|जी (?:हाँ|हां|हा)|पक्का|बिल्कुल|ठीक(?: हैं?)?|सही(?: है)?|चलेगा|चल जाएगा|हो जाएगा|कर दो|कर दीजिए|कर दीजिये|कर देना|"
+             r"ஆம்|ஆமாம்?|ஆமாங்க|சரி|சரிங்க|கண்டிப்பா(?:க)?|ஓகே|aa?maa?m?|aa?maa?nga|sari|seri|saringa|seringa|👍|👌|✅|✔|☑|🆗)")
+SHORT_YES = re.compile(r"(?!\W*ha+(?:\W+ha+)+\W*$|\W*हा(?:\W+हा)+\W*$)[^\w?👎❌]*" + _YES_WORD + r"(?:[^\w?👎❌]+(?:" + _YES_WORD + r"|bhai|bhaiya|sir|madam|ji|please|pls|भाई|सर|जी))*[^\w?👎❌]*", re.I)
+SHORT_NO = re.compile(r"\W*(?:👎|❌|n\b)\W*", re.I)
 OUT_THAT_DAY = re.compile(CANT_COME.pattern + "|" + any_of(r"(?:i'?m|i am|i will be|i'll be|we are|we're) (?:out|away|at work|in (?:the )?office|not free)|(?:not|no) free|bahar (?:hoon|hu|hun|hounga|houngi|rahunga|rahungi)|வெளியூர்|வெளியே").pattern, re.I)
 UNTIL_OR_PAST = any_of(r"until|till|til|upto|up to|after|before|from|by|was|were|tak|ke baad|baad|se pehle|tha|thi|the|तक|बाद|पहले|था|थी|थे|வரை|பிறகு|முன்|இருந்த[\u0B80-\u0BFF]*")
+
+
+NO_CALLS = re.compile(r"\W*(?:please )?(?:(?:do ?n'?t|dont|do not|never) (?:call|phone) me|(?:mujhe )?(?:call|phone) mat (?:karo|karna|kijiye)|(?:मुझे )?(?:कॉल|फ़ोन|फोन) मत (?:करो|करना|करें|कीजिए))(?: please)?\W*", re.I)
 
 
 def everyday(text):
@@ -925,7 +939,7 @@ def read_rules(text):
     """Fill the form with patterns only. `sure` = every word was understood, no AI needed."""
     text = WEEKEND.sub(" saturday or sunday ", text)
     seen, rest = dict(EMPTY), text.translate(DIGITS).lower()
-    if re.fullmatch(r"\W*stop\W*(?:it|now|please|pls)?\W*", rest):       # Legal: STOP must always work
+    if re.fullmatch(r"\W*stop\W*(?:it|now|please|pls)?\W*", rest) or NO_CALLS.fullmatch(rest):       # Legal: STOP must always work
         return {**seen, "stop": True, "sure": True}
     about = None if EARLIEST.search(rest) else date_question(rest)
     if about is not None:
@@ -1248,6 +1262,8 @@ def read_message(text, conv, ship):
     if TELL_ME.fullmatch(masked):
         return {**EMPTY, "question": "repeat", "sure": True, "language": detect_language(masked, conv["lang"])}
     seen = read_rules(masked)
+    if SHORT_YES.fullmatch(masked) or SHORT_NO.fullmatch(masked):
+        seen = {**EMPTY, "yes": not SHORT_NO.fullmatch(masked), "no": bool(SHORT_NO.fullmatch(masked)), "sure": True}
     wish = language_wish(masked, conv["lang"])               # "speak in Hindi" is written in English, but the answer has to be in Hindi
     language = wish or detect_language(masked, conv["lang"])
     day_to_confirm = conv.get("stage") == "confirm" and "reattempt" in conv["draft"].get("want", [])
@@ -1277,7 +1293,7 @@ def read_message(text, conv, ship):
                 language = form["language"]
     if doubt or against:                                                 # whatever the rules or the AI said: this is no yes
         seen.update(yes=False, unsure=bool(doubt), delivery=seen["delivery"] and not waits_for_yes)
-    if seen["yes"] and (YES_IN_A_QUESTION.search(masked) or (seen["asking"] and seen["hour"]) or (masked.rstrip().endswith("?") and not WORDS["yes"].match(masked.strip()))):
+    if seen["yes"] and (YES_IN_A_QUESTION.search(masked) or re.search("👎|❌", masked) or (seen["asking"] and seen["hour"]) or (masked.rstrip().endswith("?") and not WORDS["yes"].match(masked.strip()))):
         seen["yes"] = False                                              # FIX-23
         if seen["asking"] and seen["hour"]:
             seen["question"] = seen["question"] or "clock"               # "ok, will you come at 5?"
